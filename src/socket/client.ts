@@ -31,7 +31,6 @@ function sendCommand(
       socket.removeListener("data", onData);
       socket.removeListener("end", onEnd);
       socket.removeListener("error", onError);
-      socket.removeListener("timeout", onTimeout);
       socket.removeListener("close", onClose);
       socket.destroy();
       if (error) reject(new Error(error));

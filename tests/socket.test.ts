@@ -141,6 +141,7 @@ describe("Suricata Unix socket protocol", () => {
     });
     const result = await tools().get("suricata_iface_stat")!({});
     expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("closed before response completed");
     await closeObservation.wait;
     expect(closeObservation.closed()).toBe(true);
   });
