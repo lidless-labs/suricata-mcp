@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { FlowEvent } from "../types.js";
-import { inTimeRange } from "../query/filters.js";
+import { inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { isRfc1918 } from "./lateral.js";
 
 export interface ExfiltrationCandidate {
@@ -24,8 +24,8 @@ export function registerExfiltrationTools(
     "suricata_exfiltration_detection",
     externalDescription("Detect hosts with abnormally high outbound data transfer that may indicate data exfiltration"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       minBytesOut: z.number().optional().describe("Minimum outbound bytes to flag (default 10MB = 10485760)"),
       minRatio: z.number().optional().describe("Minimum outbound/inbound byte ratio (default 3.0)"),
       limit: z.number().optional().describe("Max results (default 20)"),

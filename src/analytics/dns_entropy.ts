@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { DnsEvent } from "../types.js";
-import { inTimeRange } from "../query/filters.js";
+import { inTimeRange, timeBoundSchema } from "../query/filters.js";
 
 export function shannonEntropy(str: string): number {
   if (!str || str.length === 0) return 0;
@@ -54,8 +54,8 @@ export function registerDgaDetectionTools(
     "suricata_dga_detection",
     externalDescription("Detect potential DGA (Domain Generation Algorithm) domains using Shannon entropy analysis on DNS queries"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       entropyThreshold: z.number().optional().describe("Minimum entropy to flag as suspicious (default 3.5)"),
       minLength: z.number().optional().describe("Minimum domain label length to analyze (default 8)"),
       limit: z.number().optional().describe("Max results (default 50)"),

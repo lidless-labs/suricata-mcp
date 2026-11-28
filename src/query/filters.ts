@@ -42,14 +42,38 @@ export function matchesWildcard(value: string, pattern: string): boolean {
 }
 
 export function parseTimestamp(timestamp: string): number | null {
+  // Date.parse compares at millisecond precision, including for fractional seconds.
   const normalized = timestamp.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
   const parsed = Date.parse(normalized);
   return Number.isNaN(parsed) ? null : parsed;
 }
 
+const timeBoundCache = new Map<string, { from: number | null; to: number | null }>();
+
+function parseTimeBounds(timeFrom?: string, timeTo?: string) {
+  const key = JSON.stringify([timeFrom ?? null, timeTo ?? null]);
+  const cached = timeBoundCache.get(key);
+  if (cached) {
+    timeBoundCache.delete(key);
+    timeBoundCache.set(key, cached);
+    return cached;
+  }
+
+  const bounds = {
+    from: timeFrom ? parseTimestamp(timeFrom) : null,
+    to: timeTo ? parseTimestamp(timeTo) : null,
+  };
+  timeBoundCache.set(key, bounds);
+  if (timeBoundCache.size > 64) {
+    const oldest = timeBoundCache.keys().next().value;
+    if (oldest !== undefined) timeBoundCache.delete(oldest);
+  }
+  return bounds;
+}
+
 export const timeBoundSchema = z.string().refine(
-  (value) => parseTimestamp(value) !== null,
-  "Invalid timestamp: expected a parseable ISO 8601 date-time",
+  (value) => /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) && parseTimestamp(value) !== null,
+  "Invalid timestamp: expected ISO 8601 date-time with Z or a numeric UTC offset",
 );
 
 export function inTimeRange(
@@ -60,8 +84,7 @@ export function inTimeRange(
   const instant = parseTimestamp(timestamp);
   if (instant === null) return !timeFrom && !timeTo;
 
-  const from = timeFrom ? parseTimestamp(timeFrom) : null;
-  const to = timeTo ? parseTimestamp(timeTo) : null;
+  const { from, to } = parseTimeBounds(timeFrom, timeTo);
   if (timeFrom && from === null) return false;
   if (timeTo && to === null) return false;
   if (from !== null && instant < from) return false;

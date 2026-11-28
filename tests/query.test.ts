@@ -3,6 +3,7 @@ import { describe, it, expect } from "vitest";
 import { mkdtemp, writeFile, utimes, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { gzipSync } from "node:zlib";
 import { QueryEngine } from "../src/query/engine.js";
 import type { SuricataConfig } from "../src/config.js";
 import {
@@ -22,23 +23,28 @@ import {
 import { bucketEvents } from "../src/query/timeline.js";
 
 describe("Query Engine", () => {
-  it("returns events from the newest rotated file when the result cap is smaller", async () => {
+  it("returns newest events despite numeric rotation order and delaycompress mtimes", async () => {
     const dir = await mkdtemp(join(tmpdir(), "eve-query-"));
     const primary = join(dir, "eve.json");
-    const older = join(dir, "eve.json.1");
-    const newer = join(dir, "eve.json-20260101");
+    const newer = join(dir, "eve.json.2");
+    const older = join(dir, "eve.json.10.gz");
     const config: SuricataConfig = {
       evePath: primary, eveArchiveDir: dir, rulesDir: null, maxResults: 1,
       unixSocket: null, zeekLogsDir: null, pcapDir: null, mispUrl: null,
       mispApiKey: null, thehiveUrl: null, thehiveApiKey: null, allowMutation: false,
     };
     try {
-      await writeFile(older, JSON.stringify({ event_type: "alert", timestamp: "2026-01-01T00:00:00Z", marker: "older" }) + "\n");
-      await writeFile(newer, JSON.stringify({ event_type: "alert", timestamp: "2026-01-02T00:00:00Z", marker: "newer" }) + "\n");
-      await utimes(older, new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
-      await utimes(newer, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T00:00:00Z"));
+      const newestFileEvents = Array.from({ length: 12 }, (_, index) => ({
+        event_type: "alert",
+        timestamp: `2026-01-02T00:00:${String(index).padStart(2, "0")}Z`,
+        marker: `newer-${index}`,
+      }));
+      await writeFile(newer, newestFileEvents.map((event) => JSON.stringify(event)).join("\n") + "\n");
+      await writeFile(older, gzipSync(JSON.stringify({ event_type: "alert", timestamp: "2026-01-01T00:00:00Z", marker: "older" }) + "\n"));
+      await utimes(newer, new Date("2026-01-03T00:00:00Z"), new Date("2026-01-03T00:00:00Z"));
+      await utimes(older, new Date("2026-01-04T00:00:00Z"), new Date("2026-01-04T00:00:00Z"));
       const events = await new QueryEngine(config).query(["alert"], () => true);
-      expect(events.map((event) => (event as any).marker)).toEqual(["newer"]);
+      expect(events.map((event) => (event as any).marker)).toEqual(["newer-11"]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
