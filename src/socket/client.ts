@@ -5,62 +5,108 @@ import { z } from "zod";
 import type { SuricataConfig } from "../config.js";
 import { checkMutationAllowed } from "../tools/mutation.js";
 
+type SocketReply = Record<string, unknown>;
+
 function sendCommand(
   socketPath: string,
   command: string,
   args?: Record<string, string>,
-): Promise<string> {
+): Promise<SocketReply> {
   return new Promise((resolve, reject) => {
     let socket: ReturnType<typeof createConnection>;
     try { socket = createConnection(socketPath); }
     catch { reject(new Error("Socket command failed")); return; }
+
     const buffer = Buffer.alloc(UPSTREAM_LIMITS.bytes);
     let bytes = 0;
+    let totalBytes = 0;
     let fragments = 0;
+    let phase: "handshake" | "command" = "handshake";
     let settled = false;
-    const finish = (error?: string) => {
+    const finish = (error?: string, reply?: SocketReply) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      socket.setTimeout(0);
       socket.removeListener("connect", onConnect);
       socket.removeListener("data", onData);
       socket.removeListener("end", onEnd);
       socket.removeListener("error", onError);
-      socket.removeListener("timeout", onTimeout);
       socket.removeListener("close", onClose);
       socket.destroy();
       if (error) reject(new Error(error));
-      else resolve(buffer.toString("utf8", 0, bytes));
+      else resolve(reply!);
+    };
+    const writeCommand = () => {
+      const message = args ? { command, arguments: args } : { command };
+      try { socket.write(`${JSON.stringify(message)}\n`); }
+      catch { finish("Socket command failed"); }
     };
     const onConnect = () => {
       if (settled) return;
-      const cmd = args ? JSON.stringify({ command, arguments: args }) : JSON.stringify({ command });
-      try { socket.write(cmd); } catch { finish("Socket command failed"); }
+      try { socket.write('{"version":"0.2"}\n'); }
+      catch { finish("Socket command failed"); }
+    };
+    const onFrame = () => {
+      if (bytes === 0) return;
+      const frame = buffer.toString("utf8", 0, bytes).trim();
+      bytes = 0;
+      if (!frame) return;
+      let reply: unknown;
+      try { reply = JSON.parse(frame); }
+      catch { finish("Socket returned invalid JSON"); return; }
+      if (reply === null || typeof reply !== "object" || Array.isArray(reply)) {
+        finish("Socket returned invalid JSON");
+        return;
+      }
+      const response = reply as SocketReply;
+      if (phase === "handshake") {
+        if (response.return !== "OK") { finish("Socket handshake rejected"); return; }
+        phase = "command";
+        writeCommand();
+        return;
+      }
+      if (response.return !== "OK") {
+        const message = typeof response.message === "string" ? `: ${response.message}` : "";
+        finish(response.return === "NOK" ? `Socket command returned NOK${message}` : "Socket returned a non-OK response");
+        return;
+      }
+      finish(undefined, response);
     };
     const onData = (chunk: Buffer) => {
       if (settled) return;
-      // Count raw bytes before retaining anything, including zero-byte fragments.
-      if (++fragments > UPSTREAM_LIMITS.fragments || chunk.byteLength > UPSTREAM_LIMITS.bytes - bytes) {
+      const totalByteLimit = UPSTREAM_LIMITS.bytes * 2;
+      if (++fragments > UPSTREAM_LIMITS.fragments || chunk.byteLength > totalByteLimit - totalBytes) {
         finish("Socket response exceeds upstream byte or fragment budget");
         return;
       }
-      buffer.set(chunk, bytes);
-      bytes += chunk.byteLength;
+      totalBytes += chunk.byteLength;
+      for (const byte of chunk) {
+        if (byte === 0x0a) {
+          onFrame();
+          if (settled) return;
+        } else {
+          if (bytes >= buffer.length) {
+            finish("Socket response exceeds upstream byte or fragment budget");
+            return;
+          }
+          buffer[bytes++] = byte;
+        }
+      }
     };
-    const onEnd = () => finish();
-    const onError = () => finish("Socket command failed");
+    const onEnd = () => finish("Socket closed before response completed");
+    const onError = (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") finish("Socket missing");
+      else if (error.code === "EACCES" || error.code === "EPERM") finish("Socket permission denied");
+      else finish("Socket command failed");
+    };
     const onClose = () => finish("Socket closed before response completed");
     const onTimeout = () => finish("Socket command timed out");
-    // Keep both idle and absolute deadlines. Continuous data cannot extend the latter.
     const timer = setTimeout(onTimeout, 10000);
     socket.once("connect", onConnect);
     socket.on("data", onData);
     socket.once("end", onEnd);
     socket.once("error", onError);
     socket.once("close", onClose);
-    socket.on("timeout", onTimeout);
-    socket.setTimeout(10000);
   });
 }
 
