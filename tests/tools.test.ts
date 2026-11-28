@@ -1,6 +1,6 @@
 // content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect, beforeAll } from "vitest";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -596,6 +596,26 @@ describe("Stats Tools", () => {
     const server = new McpServer({ name: "test", version: "1.0.0" });
     tools = captureTools(server);
     registerStatsTools(server, engine);
+  });
+
+  it("reports the newest event when stats exceed the query limit", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-stats-"));
+    const evePath = join(dir, "eve.json");
+    try {
+      const rows = Array.from({ length: 1105 }, (_, index) => ({
+        event_type: "stats",
+        timestamp: new Date(Date.UTC(2026, 0, 1, 0, index)).toISOString(),
+        stats: { uptime: index, capture: {}, decoder: {}, detect: {}, flow: {}, app_layer: {} },
+      }));
+      await writeFile(evePath, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
+      const server = new McpServer({ name: "test", version: "1.0.0" });
+      const statsTools = captureTools(server);
+      registerStatsTools(server, new QueryEngine(createTestConfig({ evePath, eveArchiveDir: dir })));
+      const result = await statsTools.get("suricata_engine_stats")!({});
+      expect(parseResult(result).latestStats.uptime).toBe(1104);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("should get engine stats", async () => {

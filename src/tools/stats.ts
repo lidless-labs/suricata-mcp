@@ -1,9 +1,8 @@
 import { externalJson, externalText, externalDescription } from "../external.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { StatsEvent } from "../types.js";
-import { inTimeRange } from "../query/filters.js";
+import { inTimeRange, parseTimestamp, timeBoundSchema } from "../query/filters.js";
 
 export function registerStatsTools(
   server: McpServer,
@@ -13,8 +12,8 @@ export function registerStatsTools(
     "suricata_engine_stats",
     externalDescription("Get Suricata engine performance statistics"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
     },
     async (args) => {
       try {
@@ -30,8 +29,13 @@ export function registerStatsTools(
           };
         }
 
-        const latest = events[events.length - 1];
-        const earliest = events[0];
+        const chronological = [...events].sort((a, b) => {
+          const aTime = parseTimestamp(a.timestamp) ?? -Infinity;
+          const bTime = parseTimestamp(b.timestamp) ?? -Infinity;
+          return aTime - bTime;
+        });
+        const latest = chronological[chronological.length - 1];
+        const earliest = chronological[0];
 
         return {
           content: [{

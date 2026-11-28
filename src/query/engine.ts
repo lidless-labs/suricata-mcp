@@ -1,6 +1,6 @@
 import type { SuricataConfig } from "../config.js";
 import type { EveEvent, EventType, TimeRange } from "../types.js";
-import { parseEveFile, findEveFiles, parseEveFiles } from "../parser/eve.js";
+import { findEveFiles, parseEveFiles } from "../parser/eve.js";
 
 export interface QueryOptions {
   eventTypes: EventType[];

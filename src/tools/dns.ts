@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { DnsEvent } from "../types.js";
-import { matchesIp, matchesPartial, inTimeRange } from "../query/filters.js";
+import { matchesIp, matchesPartial, inTimeRange, timeBoundSchema } from "../query/filters.js";
 
 export function registerDnsTools(
   server: McpServer,
@@ -17,8 +17,8 @@ export function registerDnsTools(
       srcIp: z.string().optional().describe("Source IP (supports CIDR)"),
       rrtype: z.string().optional().describe("Record type: A, AAAA, CNAME, MX, TXT, etc."),
       rcode: z.string().optional().describe("Response code: NOERROR, NXDOMAIN, SERVFAIL, etc."),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results"),
     },
     async (args) => {

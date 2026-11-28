@@ -4,6 +4,7 @@ import { createGunzip } from "node:zlib";
 import { stat, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { EveEvent, EventType, TimeRange } from "../types.js";
+import { inTimeRange } from "../query/filters.js";
 
 export interface ParseOptions {
   eventTypes?: EventType[];
@@ -15,13 +16,8 @@ function isGzip(filePath: string): boolean {
   return filePath.endsWith(".gz");
 }
 
-function matchesTimeRange(
-  timestamp: string,
-  timeRange: TimeRange,
-): boolean {
-  if (timeRange.timeFrom && timestamp < timeRange.timeFrom) return false;
-  if (timeRange.timeTo && timestamp > timeRange.timeTo) return false;
-  return true;
+function matchesTimeRange(timestamp: string, timeRange: TimeRange): boolean {
+  return inTimeRange(timestamp, timeRange.timeFrom, timeRange.timeTo);
 }
 
 export async function parseEveFile(
@@ -30,16 +26,13 @@ export async function parseEveFile(
 ): Promise<EveEvent[]> {
   const events: EveEvent[] = [];
   const max = options.maxEvents ?? Infinity;
+  if (max <= 0) return [];
 
   await streamEveFile(filePath, options, (event) => {
-    if (events.length < max) {
-      events.push(event);
-      return events.length < max;
-    }
-    return false;
+    events.push(event);
   });
 
-  return events;
+  return events.slice(-max).reverse();
 }
 
 export async function streamEveFile(
@@ -106,10 +99,7 @@ export async function findEveFiles(
     for (const entry of dirEntries) {
       const full = join(archiveDir, entry);
       if (full === primaryFile) continue;
-      if (
-        entry.startsWith("eve") &&
-        (entry.endsWith(".json") || entry.endsWith(".json.gz"))
-      ) {
+      if (entry.startsWith("eve") && /^eve.*\.json(?:[.-].*)?(?:\.gz)?$/.test(entry)) {
         files.push(full);
       }
     }
@@ -117,7 +107,15 @@ export async function findEveFiles(
     // Archive dir may not exist
   }
 
-  return files.sort();
+  const fileTimes = await Promise.all(
+    files.map(async (file) => ({
+      file,
+      modified: (await stat(file)).mtimeMs,
+    })),
+  );
+  return fileTimes
+    .sort((a, b) => b.modified - a.modified || b.file.localeCompare(a.file))
+    .map(({ file }) => file);
 }
 
 export async function parseEveFiles(

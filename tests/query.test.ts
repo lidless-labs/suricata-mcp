@@ -1,11 +1,17 @@
 // content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect } from "vitest";
+import { mkdtemp, writeFile, utimes, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { QueryEngine } from "../src/query/engine.js";
+import type { SuricataConfig } from "../src/config.js";
 import {
   matchesCidr,
   matchesPartial,
   matchesWildcard,
   inTimeRange,
   matchesIp,
+  timeBoundSchema,
 } from "../src/query/filters.js";
 import {
   aggregate,
@@ -14,6 +20,30 @@ import {
   numericStats,
 } from "../src/query/aggregation.js";
 import { bucketEvents } from "../src/query/timeline.js";
+
+describe("Query Engine", () => {
+  it("returns events from the newest rotated file when the result cap is smaller", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-query-"));
+    const primary = join(dir, "eve.json");
+    const older = join(dir, "eve.json.1");
+    const newer = join(dir, "eve.json-20260101");
+    const config: SuricataConfig = {
+      evePath: primary, eveArchiveDir: dir, rulesDir: null, maxResults: 1,
+      unixSocket: null, zeekLogsDir: null, pcapDir: null, mispUrl: null,
+      mispApiKey: null, thehiveUrl: null, thehiveApiKey: null, allowMutation: false,
+    };
+    try {
+      await writeFile(older, JSON.stringify({ event_type: "alert", timestamp: "2026-01-01T00:00:00Z", marker: "older" }) + "\n");
+      await writeFile(newer, JSON.stringify({ event_type: "alert", timestamp: "2026-01-02T00:00:00Z", marker: "newer" }) + "\n");
+      await utimes(older, new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      await utimes(newer, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T00:00:00Z"));
+      const events = await new QueryEngine(config).query(["alert"], () => true);
+      expect(events.map((event) => (event as any).marker)).toEqual(["newer"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("Filter Functions", () => {
   describe("matchesCidr", () => {
@@ -95,6 +125,20 @@ describe("Filter Functions", () => {
     it("should filter by timeTo", () => {
       expect(inTimeRange("2025-01-15T10:00:00", undefined, "2025-01-15T11:00:00")).toBe(true);
       expect(inTimeRange("2025-01-15T12:00:00", undefined, "2025-01-15T11:00:00")).toBe(false);
+    });
+
+    it("compares offset timestamps as the same instant", () => {
+      const event = "2026-10-22T05:00:00.123456+0000";
+      expect(inTimeRange(event, "2026-10-22T05:00:00.123Z", "2026-10-22T00:00:00.123-05:00")).toBe(true);
+      expect(inTimeRange(event, "2026-10-22T05:00:00.123+00:00", "2026-10-22T00:00:00.123-05:00")).toBe(true);
+      expect(inTimeRange(event, "2026-10-22T05:00:00.124+00:00")).toBe(false);
+    });
+
+    it("validates time bounds with a clear error", () => {
+      expect(timeBoundSchema.safeParse("not-a-time").error?.issues[0].message).toContain("Invalid timestamp");
+      for (const timestamp of ["2026-10-22T05:00:00Z", "2026-10-22T05:00:00+00:00", "2026-10-22T00:00:00-05:00"]) {
+        expect(timeBoundSchema.safeParse(timestamp).success).toBe(true);
+      }
     });
 
     it("should filter by both timeFrom and timeTo", () => {

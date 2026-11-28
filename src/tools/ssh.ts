@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { SshEvent } from "../types.js";
-import { matchesIp, matchesPartial, inTimeRange } from "../query/filters.js";
+import { matchesIp, matchesPartial, inTimeRange, timeBoundSchema } from "../query/filters.js";
 
 export function registerSshTools(
   server: McpServer,
@@ -17,8 +17,8 @@ export function registerSshTools(
       dstIp: z.string().optional().describe("Destination IP (supports CIDR)"),
       clientSoftware: z.string().optional().describe("Client software version (partial match)"),
       serverSoftware: z.string().optional().describe("Server software version (partial match)"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results"),
     },
     async (args) => {

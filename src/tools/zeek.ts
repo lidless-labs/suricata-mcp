@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { SuricataConfig } from "../config.js";
 import { parseZeekFile, findZeekLog, type ZeekRecord } from "../parser/zeek.js";
-import { matchesIp, matchesPartial, inTimeRange } from "../query/filters.js";
+import { matchesIp, matchesPartial, inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN, numericStats } from "../query/aggregation.js";
 
 function zeekTsToIso(ts: string): string {
@@ -48,8 +48,8 @@ export function registerZeekTools(
       minDuration: z.number().optional().describe("Minimum duration in seconds"),
       minBytes: z.number().optional().describe("Minimum total bytes (orig + resp)"),
       connState: z.string().optional().describe("Connection state: S0, S1, SF, REJ, etc."),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -100,8 +100,8 @@ export function registerZeekTools(
       srcIp: z.string().optional().describe("Source IP (supports CIDR)"),
       qtype: z.string().optional().describe("Query type: A, AAAA, CNAME, MX, TXT, PTR"),
       rcode: z.string().optional().describe("Response code name: NOERROR, NXDOMAIN, SERVFAIL"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -142,8 +142,8 @@ export function registerZeekTools(
       method: z.string().optional().describe("HTTP method: GET, POST, PUT, etc."),
       statusCode: z.number().optional().describe("HTTP status code"),
       userAgent: z.string().optional().describe("User-Agent (partial match)"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -184,8 +184,8 @@ export function registerZeekTools(
       dstIp: z.string().optional().describe("Destination IP (supports CIDR)"),
       serverName: z.string().optional().describe("Server name / SNI (partial match)"),
       version: z.string().optional().describe("TLS version: TLSv12, TLSv13"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -226,8 +226,8 @@ export function registerZeekTools(
       sha256: z.string().optional().describe("SHA256 hash"),
       source: z.string().optional().describe("Source protocol: HTTP, SSL, SMTP"),
       srcIp: z.string().optional().describe("Source IP (supports CIDR)"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -269,8 +269,8 @@ export function registerZeekTools(
       client: z.string().optional().describe("Client software (partial match)"),
       server: z.string().optional().describe("Server software (partial match)"),
       authSuccess: z.boolean().optional().describe("Filter by authentication success"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -313,8 +313,8 @@ export function registerZeekTools(
       name: z.string().optional().describe("Weird event name (partial match)"),
       srcIp: z.string().optional().describe("Source IP (supports CIDR)"),
       source: z.string().optional().describe("Detection source: TCP, UDP, etc."),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results (default 100)"),
     },
     async (args) => {
@@ -348,8 +348,8 @@ export function registerZeekTools(
     "zeek_connection_summary",
     externalDescription("Network connection summary from Zeek conn.log with top talkers and protocol distribution"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
     },
     async (args) => {
       try {

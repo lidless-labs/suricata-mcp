@@ -12,7 +12,7 @@ import type {
   SshEvent,
   AnomalyEvent,
 } from "../types.js";
-import { matchesIp, inTimeRange } from "../query/filters.js";
+import { matchesIp, inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN } from "../query/aggregation.js";
 
 export function registerInvestigationTools(
@@ -24,8 +24,8 @@ export function registerInvestigationTools(
     externalDescription("Comprehensive investigation across all EVE event types for a specific host"),
     {
       ip: z.string().describe("IP address to investigate"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
     },
     async (args) => {
       try {
@@ -123,8 +123,8 @@ export function registerInvestigationTools(
       signatureId: z.number().describe("Suricata rule SID"),
       srcIp: z.string().optional().describe("Source IP to filter by"),
       dstIp: z.string().optional().describe("Destination IP to filter by"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
     },
     async (args) => {
       try {

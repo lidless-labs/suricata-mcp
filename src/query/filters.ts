@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 export function matchesCidr(ip: string, cidr: string): boolean {
   if (!cidr.includes("/")) {
     return ip === cidr;
@@ -39,13 +41,31 @@ export function matchesWildcard(value: string, pattern: string): boolean {
   return new RegExp(`^${escaped}$`, "i").test(value);
 }
 
+export function parseTimestamp(timestamp: string): number | null {
+  const normalized = timestamp.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+  const parsed = Date.parse(normalized);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+export const timeBoundSchema = z.string().refine(
+  (value) => parseTimestamp(value) !== null,
+  "Invalid timestamp: expected a parseable ISO 8601 date-time",
+);
+
 export function inTimeRange(
   timestamp: string,
   timeFrom?: string,
   timeTo?: string,
 ): boolean {
-  if (timeFrom && timestamp < timeFrom) return false;
-  if (timeTo && timestamp > timeTo) return false;
+  const instant = parseTimestamp(timestamp);
+  if (instant === null) return !timeFrom && !timeTo;
+
+  const from = timeFrom ? parseTimestamp(timeFrom) : null;
+  const to = timeTo ? parseTimestamp(timeTo) : null;
+  if (timeFrom && from === null) return false;
+  if (timeTo && to === null) return false;
+  if (from !== null && instant < from) return false;
+  if (to !== null && instant > to) return false;
   return true;
 }
 
