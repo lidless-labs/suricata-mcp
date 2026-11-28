@@ -26,7 +26,7 @@ suricata-mcp is a Model Context Protocol (MCP) server for network security monit
 
 ## What it does
 
-suricata-mcp is an MCP server for **Suricata** IDS/IPS and **Zeek** network-security monitoring. It reads Suricata **EVE JSON** alerts, flows, and protocol records (DNS, HTTP, TLS/JA3/JA4, SSH, fileinfo, anomalies) and Zeek TSV logs straight off disk, then exposes them to an AI client as MCP tools for querying, aggregation, timelines, host and alert investigation, and cross-sensor correlation. On top of the raw telemetry it ships intrusion-detection analytics, C2 beaconing detection, DGA domain detection via Shannon entropy, data-exfiltration detection, and lateral-movement detection, plus Suricata rule management and optional threat-intel pivots into MISP and TheHive. The server is **read-only by default**: every analysis tool works out of the box, and the handful of tools that change a live IDS or shell out stay disabled until you explicitly opt in. It speaks MCP over stdio, so it drops into Claude Desktop, Claude Code, Codex CLI, OpenClaw, Hermes, or any MCP-capable agent.
+suricata-mcp is an MCP server for **Suricata** IDS/IPS and **Zeek** network-security monitoring. It reads Suricata **EVE JSON** alerts, flows, and protocol records (DNS, HTTP, TLS/JA3/JA4, SSH, fileinfo, anomalies) and Zeek TSV or JSON logs straight off disk, then exposes them to an AI client as MCP tools for querying, aggregation, timelines, host and alert investigation, and cross-sensor correlation. On top of the raw telemetry it ships intrusion-detection analytics, C2 beaconing detection, DGA domain detection via Shannon entropy, data-exfiltration detection, and lateral-movement detection, plus Suricata rule management and optional threat-intel pivots into MISP and TheHive. The server is **read-only by default**: every analysis tool works out of the box, and the handful of tools that change a live IDS or shell out stay disabled until you explicitly opt in. It speaks MCP over stdio, so it drops into Claude Desktop, Claude Code, Codex CLI, OpenClaw, Hermes, or any MCP-capable agent.
 
 ## Installation
 
@@ -334,6 +334,7 @@ Set environment variables to point at your NIDS installation:
 | `SURICATA_MAX_RESULTS` | `1000` | Maximum results per query |
 | `SURICATA_UNIX_SOCKET` | _(none)_ | Unix socket path for live commands |
 | `ZEEK_LOGS_DIR` | _(none)_ | Zeek log directory (enables Zeek tools) |
+| `ZEEK_LOG_FORMAT` | `auto` | Zeek log format: `auto` detects each file, or force `json` / `tsv` |
 | `PCAP_DIR` | _(none)_ | PCAP drop directory (enables PCAP tools) |
 | `MISP_URL` | _(none)_ | MISP instance URL |
 | `MISP_API_KEY` | _(none)_ | MISP API key |
@@ -377,7 +378,7 @@ API key attached.
 - **5 resources** for quick reference data
 - **5 prompts** for guided investigation workflows
 - **Suricata EVE JSON** alert querying, flow analysis, protocol inspection, rule management
-- **Zeek TSV logs** connection analysis, DNS/HTTP/TLS/SSH/file inspection
+- **Zeek TSV or JSON logs** connection analysis, DNS/HTTP/TLS/SSH/file inspection
 - **Cross-correlation** between Suricata alerts and Zeek network metadata
 - **Threat intel** integration with MISP IOC lookup and TheHive case/alert creation
 - **PCAP management** list and replay PCAPs through Suricata or Zeek
@@ -389,7 +390,7 @@ API key attached.
 
 - Node.js 22+
 - Suricata sensor producing EVE JSON logs
-- (Optional) Zeek NSM with TSV log output
+- (Optional) Zeek NSM with TSV or JSON log output
 - (Optional) MISP and/or TheHive instances for threat intel
 
 ## Resources
@@ -423,7 +424,7 @@ suricata-mcp/
     parser/
       eve.ts              # Streaming EVE JSON parser (supports .gz)
       rules.ts            # Suricata rule file parser
-      zeek.ts             # Zeek TSV log parser with header handling
+      zeek.ts             # Zeek TSV and JSON log parser
     query/
       engine.ts           # Query engine for EVE files
       filters.ts          # CIDR, wildcard, time range, IP matching
@@ -480,7 +481,7 @@ suricata-mcp/
 
 - **`jq` / `grep` over `eve.json`.** Fine for one field on one file. It does not cross-correlate a Suricata alert with the Zeek `conn`/`dns`/`http`/`ssl` records for the same IP pair and time window, it does not compute beaconing intervals or DNS entropy, and it does not hand an LLM a typed tool surface. suricata-mcp does all of that and streams large, gzip-rotated logs without loading them whole.
 - **A full SIEM (Splunk, Elastic, Wazuh).** A SIEM is the right home for long-term retention, dashboards, and multi-source alerting. suricata-mcp lets an agent inspect the Suricata and Zeek logs already on a sensor, without maintaining an index or running another service.
-- **A generic log-tailing MCP server.** Those stream raw lines. suricata-mcp understands EVE JSON and Zeek TSV schemas, so it filters by SID, signature, JA3/JA4, MIME type, and CIDR, aggregates top talkers and protocol distributions, and returns structured results an agent can act on instead of text blobs.
+- **A generic log-tailing MCP server.** Those stream raw lines. suricata-mcp understands EVE JSON and Zeek TSV/JSON schemas, so it filters by SID, signature, JA3/JA4, MIME type, and CIDR, aggregates top talkers and protocol distributions, and returns structured results an agent can act on instead of text blobs.
 - **Writing your own MCP wrapper.** You could, but you would re-implement streaming EVE/Zeek parsers, CIDR-aware filtering, the analytics, the dual mutation guard, and the redirect-refusing threat-intel client. That work is already done and tested here.
 
 ## What suricata-mcp is not

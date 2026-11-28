@@ -3,19 +3,20 @@ import { describe, it, expect, beforeAll } from "vitest";
 import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
-import { parseZeekFile, parseZeekHeader, parseZeekLine, type ZeekLogMeta } from "../src/parser/zeek.js";
+import { parseZeekFile, parseZeekHeader, parseZeekLine, parseZeekJsonLine, zeekTsToIso, type ZeekLogMeta } from "../src/parser/zeek.js";
 import { registerZeekTools } from "../src/tools/zeek.js";
 
 const TEST_DATA_DIR = resolve(import.meta.dirname, "../test-data");
 
-function createTestConfig(): SuricataConfig {
+function createTestConfig(zeekLogsDir = TEST_DATA_DIR): SuricataConfig {
   return {
     evePath: resolve(TEST_DATA_DIR, "eve.json"),
     eveArchiveDir: TEST_DATA_DIR,
     rulesDir: TEST_DATA_DIR,
     maxResults: 1000,
     unixSocket: null,
-    zeekLogsDir: TEST_DATA_DIR,
+    zeekLogsDir,
+    zeekLogFormat: "auto",
     pcapDir: null,
     mispUrl: null,
     mispApiKey: null,
@@ -139,6 +140,33 @@ describe("Zeek Parser", () => {
     const { records } = await parseZeekFile("/nonexistent/path/conn.log");
     expect(records).toEqual([]);
   });
+
+  it("should parse flat and nested Zeek JSON fields as strings", () => {
+    expect(parseZeekJsonLine('{"ts":1736935200,"id.orig_h":"192.0.2.10","id":{"resp_h":"198.51.100.10"},"missed":null}')).toEqual({
+      ts: "1736935200", "id.orig_h": "192.0.2.10", "id.resp_h": "198.51.100.10", missed: "",
+    });
+  });
+
+  it("should detect JSON per file and warn when forced to TSV", async () => {
+    const file = resolve(TEST_DATA_DIR, "json-parity/conn.log");
+    const { records, meta } = await parseZeekFile(file);
+    expect(meta.format).toBe("json");
+    expect(records).toHaveLength(12);
+    await expect(parseZeekFile(file, { format: "tsv" })).rejects.toThrow(/format mismatch.*JSON.*TSV/i);
+  });
+
+  it("should convert numeric and ISO Zeek timestamps", () => {
+    expect(zeekTsToIso("1736935200")).toBe("2025-01-15T10:00:00.000Z");
+    expect(zeekTsToIso("2025-01-15T10:00:00Z")).toBe("2025-01-15T10:00:00.000Z");
+  });
+
+  it("should preserve record counts across JSON and TSV logs", async () => {
+    for (const name of ["conn", "dns", "http", "ssl", "files", "ssh", "weird"]) {
+      const tsv = await parseZeekFile(resolve(TEST_DATA_DIR, `json-parity/${name}.tsv`));
+      const json = await parseZeekFile(resolve(TEST_DATA_DIR, `json-parity/${name}.log`));
+      expect(json.records).toEqual(tsv.records);
+    }
+  });
 });
 
 describe("Zeek Tools", () => {
@@ -160,6 +188,18 @@ describe("Zeek Tools", () => {
     expect(tools.has("zeek_query_ssh")).toBe(true);
     expect(tools.has("zeek_query_weird")).toBe(true);
     expect(tools.has("zeek_connection_summary")).toBe(true);
+  });
+
+  it("should return matching results from paired TSV and JSON fixtures for every Zeek query tool", async () => {
+    const jsonServer = new McpServer({ name: "json-test", version: "1.0.0" });
+    const jsonTools = captureTools(jsonServer);
+    registerZeekTools(jsonServer, createTestConfig(resolve(TEST_DATA_DIR, "json-parity")));
+    const tsvServer = new McpServer({ name: "tsv-test", version: "1.0.0" });
+    const tsvTools = captureTools(tsvServer);
+    registerZeekTools(tsvServer, createTestConfig(resolve(TEST_DATA_DIR, "json-parity-tsv")));
+    for (const name of ["zeek_query_connections", "zeek_query_dns", "zeek_query_http", "zeek_query_ssl", "zeek_query_files", "zeek_query_ssh", "zeek_query_weird", "zeek_connection_summary"]) {
+      expect(parseResult(await jsonTools.get(name)!({}))).toEqual(parseResult(await tsvTools.get(name)!({})));
+    }
   });
 
   it("should query all connections", async () => {

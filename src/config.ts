@@ -5,6 +5,7 @@ export interface SuricataConfig {
   maxResults: number;
   unixSocket: string | null;
   zeekLogsDir: string | null;
+  zeekLogFormat: "json" | "tsv" | "auto";
   pcapDir: string | null;
   mispUrl: string | null;
   mispApiKey: string | null;
@@ -22,6 +23,7 @@ export function getConfig(): SuricataConfig {
     maxResults: parseInt(process.env.SURICATA_MAX_RESULTS ?? "1000", 10),
     unixSocket: process.env.SURICATA_UNIX_SOCKET ?? null,
     zeekLogsDir: process.env.ZEEK_LOGS_DIR ?? null,
+    zeekLogFormat: process.env.ZEEK_LOG_FORMAT === "json" || process.env.ZEEK_LOG_FORMAT === "tsv" ? process.env.ZEEK_LOG_FORMAT : "auto",
     pcapDir: process.env.PCAP_DIR ?? null,
     mispUrl: process.env.MISP_URL ?? null,
     mispApiKey: process.env.MISP_API_KEY ?? null,

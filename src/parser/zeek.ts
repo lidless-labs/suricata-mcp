@@ -7,7 +7,10 @@ export interface ZeekRecord {
   [key: string]: string;
 }
 
+export type ZeekLogFormat = "json" | "tsv" | "auto";
+
 export interface ZeekLogMeta {
+  format: "json" | "tsv";
   separator: string;
   setSeparator: string;
   emptyField: string;
@@ -25,6 +28,7 @@ function parseSeparator(raw: string): string {
 
 export function parseZeekHeader(lines: string[]): ZeekLogMeta {
   const meta: ZeekLogMeta = {
+    format: "tsv",
     separator: "\t",
     setSeparator: ",",
     emptyField: "(empty)",
@@ -77,7 +81,34 @@ export function parseZeekLine(
   return record;
 }
 
+function flattenJsonRecord(value: unknown, prefix = "", record: ZeekRecord = {}): ZeekRecord {
+  if (value === null || value === undefined) {
+    if (prefix) record[prefix] = "";
+  } else if (Array.isArray(value)) {
+    if (prefix) record[prefix] = value.map((item) => item == null ? "" : String(item)).join(",");
+  } else if (typeof value === "object") {
+    for (const [key, child] of Object.entries(value)) {
+      flattenJsonRecord(child, prefix ? `${prefix}.${key}` : key, record);
+    }
+  } else if (prefix) {
+    record[prefix] = String(value);
+  }
+  return record;
+}
+
+export function parseZeekJsonLine(line: string): ZeekRecord | null {
+  if (!line.trim()) return null;
+  try {
+    const parsed: unknown = JSON.parse(line);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    return flattenJsonRecord(parsed);
+  } catch {
+    return null;
+  }
+}
+
 export interface ZeekParseOptions {
+  format?: ZeekLogFormat;
   filter?: (record: ZeekRecord) => boolean;
   maxRecords?: number;
 }
@@ -93,11 +124,21 @@ export async function parseZeekFile(
   const rl = createInterface({ input: stream, crlfDelay: Infinity });
 
   const headerLines: string[] = [];
+  let detectedFormat: "json" | "tsv" | null = null;
   const records: ZeekRecord[] = [];
   let meta: ZeekLogMeta | null = null;
   const max = options.maxRecords ?? Infinity;
+  const requestedFormat = options.format ?? "auto";
 
   for await (const line of rl) {
+    if (!detectedFormat && line.trim()) {
+      detectedFormat = line.trimStart().startsWith("{") ? "json" : "tsv";
+      const format = requestedFormat === "auto" ? detectedFormat : requestedFormat;
+      if (format !== detectedFormat) {
+        rl.close();
+        throw new Error(`Zeek log format mismatch: detected ${detectedFormat.toUpperCase()} but ZEEK_LOG_FORMAT is ${format.toUpperCase()}. Set ZEEK_LOG_FORMAT to ${detectedFormat} or auto.`);
+      }
+    }
     if (line.startsWith("#")) {
       headerLines.push(line);
       continue;
@@ -105,6 +146,7 @@ export async function parseZeekFile(
 
     if (!meta) {
       meta = parseZeekHeader(headerLines);
+      meta.format = detectedFormat ?? "tsv";
     }
 
     if (records.length >= max) {
@@ -112,7 +154,7 @@ export async function parseZeekFile(
       break;
     }
 
-    const record = parseZeekLine(line, meta);
+    const record = meta.format === "json" ? parseZeekJsonLine(line) : parseZeekLine(line, meta);
     if (!record) continue;
 
     if (options.filter && !options.filter(record)) continue;
@@ -151,7 +193,14 @@ export async function findZeekLog(
 }
 
 export function zeekTsToIso(ts: string): string {
-  const num = parseFloat(ts);
-  if (isNaN(num)) return "";
-  return new Date(num * 1000).toISOString();
+  if (!ts.trim()) return "";
+  const num = Number(ts);
+  const date = Number.isFinite(num) ? new Date(num * 1000) : new Date(ts);
+  return Number.isNaN(date.getTime()) ? "" : date.toISOString();
+}
+
+export function zeekTsToEpoch(ts: string): number {
+  if (!ts.trim()) return NaN;
+  const num = Number(ts);
+  return Number.isFinite(num) ? num : new Date(ts).getTime() / 1000;
 }

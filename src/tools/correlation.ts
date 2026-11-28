@@ -5,13 +5,8 @@ import type { SuricataConfig } from "../config.js";
 import type { QueryEngine } from "../query/engine.js";
 import type { AlertEvent } from "../types.js";
 import { matchesIp, inTimeRange, timeBoundSchema } from "../query/filters.js";
-import { parseZeekFile, findZeekLog, type ZeekRecord } from "../parser/zeek.js";
+import { parseZeekFile, findZeekLog, zeekTsToEpoch, type ZeekRecord } from "../parser/zeek.js";
 
-function zeekTsToIso(ts: string): string {
-  const num = parseFloat(ts);
-  if (isNaN(num)) return "";
-  return new Date(num * 1000).toISOString();
-}
 
 function isoToEpoch(iso: string): number {
   return new Date(iso).getTime() / 1000;
@@ -22,7 +17,7 @@ function matchesZeekTimeWindow(
   alertTs: string,
   windowSeconds: number,
 ): boolean {
-  const zeekEpoch = parseFloat(zeekTs);
+  const zeekEpoch = zeekTsToEpoch(zeekTs);
   const alertEpoch = isoToEpoch(alertTs);
   if (isNaN(zeekEpoch) || isNaN(alertEpoch)) return false;
   return Math.abs(zeekEpoch - alertEpoch) <= windowSeconds;
@@ -108,6 +103,7 @@ export function registerCorrelationTools(
             if (!logPath) continue;
 
             const { records } = await parseZeekFile(logPath, {
+              format: config.zeekLogFormat,
               maxRecords: 500,
               filter: (r) => {
                 if (!r["ts"]) return false;
