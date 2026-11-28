@@ -2,15 +2,10 @@ import { externalJson, externalText, externalDescription } from "../external.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { SuricataConfig } from "../config.js";
-import { parseZeekFile, findZeekLog, type ZeekRecord } from "../parser/zeek.js";
+import { parseZeekFile, findZeekLog, zeekTsToIso, type ZeekRecord } from "../parser/zeek.js";
 import { matchesIp, matchesPartial, inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN, numericStats } from "../query/aggregation.js";
 
-function zeekTsToIso(ts: string): string {
-  const num = parseFloat(ts);
-  if (isNaN(num)) return "";
-  return new Date(num * 1000).toISOString();
-}
 
 function matchesZeekIp(record: ZeekRecord, field: string, ip: string): boolean {
   const val = record[field];
@@ -62,6 +57,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "conn.log not found in Zeek logs directory." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.srcIp && !matchesZeekIp(r, "id.orig_h", args.srcIp)) return false;
@@ -73,7 +69,8 @@ export function registerZeekTools(
             if (args.connState && r["conn_state"] !== args.connState) return false;
             if (!zeekTimeInRange(r, args.timeFrom, args.timeTo)) return false;
             if (args.minDuration !== undefined) {
-              const dur = parseFloat(r["duration"] ?? "0");
+              if (!r["duration"]) return false;
+              const dur = parseFloat(r["duration"]);
               if (isNaN(dur) || dur < args.minDuration) return false;
             }
             if (args.minBytes !== undefined) {
@@ -114,6 +111,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "dns.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.query && !matchesZeekPartial(r, "query", args.query)) return false;
@@ -156,6 +154,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "http.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.srcIp && !matchesZeekIp(r, "id.orig_h", args.srcIp)) return false;
@@ -198,6 +197,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "ssl.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.srcIp && !matchesZeekIp(r, "id.orig_h", args.srcIp)) return false;
@@ -240,6 +240,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "files.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.filename && !matchesZeekPartial(r, "filename", args.filename)) return false;
@@ -283,6 +284,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "ssh.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.srcIp && !matchesZeekIp(r, "id.orig_h", args.srcIp)) return false;
@@ -327,6 +329,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "weird.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           maxRecords: (args.limit ?? 100) * 10,
           filter: (r) => {
             if (args.name && !matchesZeekPartial(r, "name", args.name)) return false;
@@ -361,6 +364,7 @@ export function registerZeekTools(
           return { content: [{ type: "text" as const, text: "conn.log not found." }], isError: true };
         }
         const { records } = await parseZeekFile(logPath, {
+          format: config.zeekLogFormat,
           filter: (r) => zeekTimeInRange(r, args.timeFrom, args.timeTo),
         });
 

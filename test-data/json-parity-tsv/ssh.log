@@ -1,0 +1,8 @@
+#separator \x09
+#set_separator	,
+#empty_field	(empty)
+#unset_field	-
+#path	ssh
+#fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	version	auth_success	auth_attempts	direction	client	server	cipher_alg	mac_alg	compression_alg	kex_alg	host_key_alg	host_key_fingerprint
+1736935320.000000	CgHI3j4k5l6m7n8o9p	203.0.113.12	12345	192.0.2.10	22	2	T	1	INBOUND	SSH-2.0-ExampleClient	SSH-2.0-ExampleServer	aes128-gcm	hmac-sha2-256	none	curve25519-sha256	ssh-ed25519	abc:def:123:456
+1736935400.000000	CkLM5n6o7p8q9r0s1t	203.0.113.12	22226	192.0.2.10	22	2	F	3	INBOUND	SSH-2.0-ExampleClient	SSH-2.0-ExampleServer	aes128-gcm	hmac-sha2-256	none	diffie-hellman-group14-sha256	ssh-rsa	789:abc:def:012

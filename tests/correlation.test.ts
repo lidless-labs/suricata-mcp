@@ -1,6 +1,8 @@
 // content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect, beforeAll } from "vitest";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
 import { QueryEngine } from "../src/query/engine.js";
@@ -16,11 +18,13 @@ function createTestConfig(): SuricataConfig {
     maxResults: 1000,
     unixSocket: null,
     zeekLogsDir: TEST_DATA_DIR,
+    zeekLogFormat: "auto",
     pcapDir: null,
     mispUrl: null,
     mispApiKey: null,
     thehiveUrl: null,
     thehiveApiKey: null,
+    allowMutation: false,
   };
 }
 
@@ -71,6 +75,32 @@ describe("Cross-Correlation Tools", () => {
     expect(corr.alert).toBeDefined();
     expect(corr.alert.signatureId).toBe(2024001);
     expect(corr.zeek).toBeDefined();
+  });
+
+  it("should correlate an alert with records from a JSON Zeek fixture", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zeek-correlation-"));
+    try {
+      await writeFile(join(dir, "eve.json"), JSON.stringify({
+        timestamp: "2025-01-15T10:00:00.000Z", event_type: "alert",
+        src_ip: "192.0.2.10", src_port: 443, dest_ip: "198.51.100.10", dest_port: 8443,
+        proto: "TCP", alert: { action: "allowed", gid: 1, signature_id: 1234, rev: 1,
+          signature: "Example alert", category: "Example category", severity: 1 },
+      }) + "\n");
+      await writeFile(join(dir, "conn.log"), JSON.stringify({
+        ts: 1736935200, "id.orig_h": "192.0.2.10", "id.orig_p": 443,
+        "id.resp_h": "198.51.100.10", "id.resp_p": 8443, proto: "tcp", conn_state: "SF",
+      }) + "\n");
+      const config = { ...createTestConfig(), evePath: join(dir, "eve.json"), eveArchiveDir: dir, zeekLogsDir: dir };
+      const server = new McpServer({ name: "json-correlation-test", version: "1.0.0" });
+      const jsonTools = captureTools(server);
+      registerCorrelationTools(server, new QueryEngine(config), config);
+      const data = parseResult(await jsonTools.get("correlate_alert_with_zeek")!({ signatureId: 1234 }));
+      expect(data.alertsCorrelated).toBe(1);
+      expect(data.correlations[0].zeek.connRecords).toBe(1);
+      expect(data.correlations[0].zeek.conn[0]["id.orig_h"]).toBe("192.0.2.10");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("should correlate alerts by source IP", async () => {
