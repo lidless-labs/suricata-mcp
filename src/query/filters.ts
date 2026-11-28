@@ -72,7 +72,9 @@ function parseTimeBounds(timeFrom?: string, timeTo?: string) {
 }
 
 export const timeBoundSchema = z.string().refine(
-  (value) => /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) && parseTimestamp(value) !== null,
+  (value) =>
+    /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(value) &&
+    parseTimestamp(value) !== null,
   "Invalid timestamp: expected ISO 8601 date-time with Z or a numeric UTC offset",
 );
 

@@ -146,6 +146,26 @@ describe("Alert Tools", () => {
     expect(data.topBySeverity.length).toBeGreaterThan(0);
   });
 
+  it("compares top alert lastSeen values across offsets as instants", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-alert-offsets-"));
+    const evePath = join(dir, "eve.json");
+    try {
+      const alerts = [
+        { event_type: "alert", timestamp: "2026-10-22T05:30:00+0000", src_ip: "192.0.2.10", dest_ip: "198.51.100.20", alert: { signature_id: 50001, signature: "Test alert", category: "Test", severity: 2 } },
+        { event_type: "alert", timestamp: "2026-10-22T01:00:00-05:00", src_ip: "192.0.2.10", dest_ip: "198.51.100.20", alert: { signature_id: 50001, signature: "Test alert", category: "Test", severity: 2 } },
+      ];
+      await writeFile(evePath, alerts.map((alert) => JSON.stringify(alert)).join("\n") + "\n");
+      const server = new McpServer({ name: "test", version: "1.0.0" });
+      const alertTools = captureTools(server);
+      registerAlertTools(server, new QueryEngine(createTestConfig({ evePath, eveArchiveDir: dir })));
+
+      const result = await alertTools.get("suricata_top_alerts")!({});
+      expect(parseResult(result).topByFrequency[0].lastSeen).toBe("2026-10-22T01:00:00-05:00");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("should generate alert timeline", async () => {
     const result = await tools.get("suricata_alert_timeline")!({ interval: "1h" });
     const data = parseResult(result);

@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { AlertEvent, Interval } from "../types.js";
-import { matchesIp, matchesPartial, inTimeRange, timeBoundSchema } from "../query/filters.js";
+import { matchesIp, matchesPartial, inTimeRange, parseTimestamp, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN } from "../query/aggregation.js";
 import { bucketEvents } from "../query/timeline.js";
 
@@ -162,7 +162,11 @@ export function registerAlertTools(
           entry.count++;
           if (alert.src_ip) entry.uniqueSources.add(alert.src_ip);
           if (alert.dest_ip) entry.uniqueDestinations.add(alert.dest_ip);
-          if (alert.timestamp > entry.lastSeen) entry.lastSeen = alert.timestamp;
+          const alertTime = parseTimestamp(alert.timestamp);
+          const lastSeenTime = parseTimestamp(entry.lastSeen);
+          if (alertTime !== null && (lastSeenTime === null || alertTime > lastSeenTime)) {
+            entry.lastSeen = alert.timestamp;
+          }
         }
 
         const topByCount = Array.from(sigMap.values())

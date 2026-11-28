@@ -127,6 +127,29 @@ describe("EVE JSON Parser", () => {
     }
   });
 
+  it("parses both dated EVE filename formats before rotation indices", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-date-formats-"));
+    const datedFiles = [
+      join(dir, "eve-2026-01-01.json"),
+      join(dir, "eve-2026-01-02.json"),
+      join(dir, "eve.json.20260101"),
+      join(dir, "eve.json.20260102"),
+    ];
+    try {
+      await Promise.all(datedFiles.map((file) => writeFile(file, "")));
+      await utimes(datedFiles[0], new Date("2026-01-04T00:00:00Z"), new Date("2026-01-04T00:00:00Z"));
+      await utimes(datedFiles[1], new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      await utimes(datedFiles[2], new Date("2026-01-04T00:00:00Z"), new Date("2026-01-04T00:00:00Z"));
+      await utimes(datedFiles[3], new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+
+      const files = await findEveFiles(dir, join(dir, "eve.json"));
+      expect(files.indexOf(datedFiles[1])).toBeLessThan(files.indexOf(datedFiles[0]));
+      expect(files.indexOf(datedFiles[3])).toBeLessThan(files.indexOf(datedFiles[2]));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it("compares mixed timestamp offsets as instants", async () => {
     const dir = await mkdtemp(join(tmpdir(), "eve-offsets-"));
     const file = join(dir, "eve.json");

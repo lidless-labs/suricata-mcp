@@ -142,6 +142,7 @@ describe("Filter Functions", () => {
 
     it("validates time bounds with a clear error", () => {
       expect(timeBoundSchema.safeParse("not-a-time").error?.issues[0].message).toContain("Invalid timestamp");
+      expect(timeBoundSchema.safeParse("1Z").success).toBe(false);
       for (const timestamp of ["2026-10-22T05:00:00Z", "2026-10-22T05:00:00+00:00", "2026-10-22T00:00:00-05:00"]) {
         expect(timeBoundSchema.safeParse(timestamp).success).toBe(true);
       }

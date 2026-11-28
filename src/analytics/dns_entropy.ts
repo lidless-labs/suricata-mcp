@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { DnsEvent } from "../types.js";
-import { inTimeRange, timeBoundSchema } from "../query/filters.js";
+import { inTimeRange, parseTimestamp, timeBoundSchema } from "../query/filters.js";
 
 export function shannonEntropy(str: string): number {
   if (!str || str.length === 0) return 0;
@@ -109,8 +109,15 @@ export function registerDgaDetectionTools(
 
           entry.count++;
           if (event.src_ip) entry.srcIps.add(event.src_ip);
-          if (event.timestamp < entry.firstSeen) entry.firstSeen = event.timestamp;
-          if (event.timestamp > entry.lastSeen) entry.lastSeen = event.timestamp;
+          const eventTime = parseTimestamp(event.timestamp);
+          const firstSeenTime = parseTimestamp(entry.firstSeen);
+          const lastSeenTime = parseTimestamp(entry.lastSeen);
+          if (eventTime !== null && (firstSeenTime === null || eventTime < firstSeenTime)) {
+            entry.firstSeen = event.timestamp;
+          }
+          if (eventTime !== null && (lastSeenTime === null || eventTime > lastSeenTime)) {
+            entry.lastSeen = event.timestamp;
+          }
         }
 
         const candidates: DgaCandidate[] = Array.from(domainMap.values())

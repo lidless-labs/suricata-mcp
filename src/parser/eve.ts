@@ -126,14 +126,14 @@ export async function findEveFiles(
       const metadata = await stat(file).catch(() => null);
       if (!metadata) return null;
       const name = basename(file);
-      const rotation = /\.(\d+)(?:\.gz)?$/.exec(name);
-      const dated = /[.-](\d{8})(?:\.json)?(?:\.gz)?$/.exec(name);
+      const dated = /[.-](\d{4})-?(\d{2})-?(\d{2})(?:\.json)?(?:\.gz)?$/.exec(name);
+      const rotation = dated ? null : /\.(\d+)(?:\.gz)?$/.exec(name);
       return {
         file,
         name,
         modified: metadata.mtimeMs,
         rotation: rotation ? Number(rotation[1]) : null,
-        date: dated ? Number(dated[1]) : null,
+        date: dated ? Number(`${dated[1]}${dated[2]}${dated[3]}`) : null,
         primary: file === primaryFile,
       };
     }),
