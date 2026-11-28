@@ -1,3 +1,4 @@
+// content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect, beforeAll } from "vitest";
 import { resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
