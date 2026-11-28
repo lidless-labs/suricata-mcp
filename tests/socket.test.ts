@@ -7,7 +7,7 @@ import { registerSocketTools } from "../src/socket/client.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
 
-const config = (unixSocket: string) => ({ unixSocket, allowMutation: true } as SuricataConfig);
+const config = (unixSocket: string, allowMutation = true) => ({ unixSocket, allowMutation } as SuricataConfig);
 let directory: string;
 let socketPath: string;
 let server: Server | undefined;
@@ -53,10 +53,10 @@ function observeClientClose(client: Socket) {
   return { wait, closed: () => closed };
 }
 
-function tools(path = socketPath) {
+function tools(path = socketPath, allowMutation = true) {
   const registered = new Map<string, (args: any) => Promise<any>>();
   const fakeServer = { tool: (...args: any[]) => registered.set(args[0], args.at(-1)) } as unknown as McpServer;
-  registerSocketTools(fakeServer, config(path));
+  registerSocketTools(fakeServer, config(path, allowMutation));
   return registered;
 }
 
@@ -90,6 +90,111 @@ describe("Suricata Unix socket protocol", () => {
       { command: "iface-stat", arguments: { iface: "eth0" } },
       { command: "reload-rules" },
     ]);
+  });
+
+  it("runs all four read-only commands and returns parsed untrusted output", async () => {
+    const commands: string[] = [];
+    await listen(client => {
+      let phase: "handshake" | "command" = "handshake";
+      readLines(client, line => {
+        const message = JSON.parse(line);
+        if (phase === "handshake") {
+          client.write('{"return":"OK"}\n');
+          phase = "command";
+          return;
+        }
+        commands.push(message.command);
+        const payload = message.command === "ruleset-failed-rules"
+          ? [{ tenant_id: 0, rule: "alert http any any -> any any", filename: "rules/local.rules", line: 7, error: "invalid rule" }]
+          : message.command === "dump-counters" ? { decoder_pkts: 7, detect_alert: 1 }
+            : { command: message.command, value: 7 };
+        client.write(JSON.stringify({ return: "OK", message: payload }) + "\n");
+      });
+    });
+
+    const registered = tools(socketPath, false);
+    for (const [name, command] of [
+      ["suricata_uptime", "uptime"],
+      ["suricata_ruleset_stats", "ruleset-stats"],
+      ["suricata_ruleset_failed_rules", "ruleset-failed-rules"],
+      ["suricata_dump_counters", "dump-counters"],
+    ]) {
+      const result = await registered.get(name)!({});
+      const output = JSON.parse(result.content[0].text);
+      expect(result.isError).toBeUndefined();
+      if (command === "ruleset-failed-rules") expect(output.failedRules).toHaveLength(1);
+      else if (command === "dump-counters") expect(output.counters).toEqual({ decoder_pkts: 7, detect_alert: 1 });
+      else expect(output.response).toMatchObject({ return: "OK", message: { command } });
+      expect(output._provenance.trust).toBe("untrusted");
+      expect(output._provenance.truncated).toBe(false);
+    }
+    expect(commands).toEqual(["uptime", "ruleset-stats", "ruleset-failed-rules", "dump-counters"]);
+  });
+
+  it("preserves failed-rule and counter structures while reporting output truncation", async () => {
+    await listen(client => {
+      let phase = 0;
+      readLines(client, line => {
+        const message = JSON.parse(line);
+        if (phase++ % 2 === 0) client.write('{"return":"OK"}\n');
+        else if (message.command === "ruleset-failed-rules") {
+          const failedRules = Array.from({ length: 20 }, (_, index) => ({
+            tenant_id: 0,
+            rule: `alert http any any -> any any (${"x".repeat(4096)}; sid:${index + 1};)`,
+            filename: "rules/local.rules",
+            line: index + 1,
+            error: "invalid rule",
+          }));
+          client.write(JSON.stringify({ return: "OK", message: failedRules }) + "\n");
+        } else {
+          const counters = Object.fromEntries(Array.from({ length: 900 }, (_, index) => [`counter_${index}`, { value: index, enabled: true }]));
+          client.write(JSON.stringify({ return: "OK", message: counters }) + "\n");
+        }
+      });
+    });
+    const registered = tools();
+    const failed = JSON.parse((await registered.get("suricata_ruleset_failed_rules")!({})).content[0].text);
+    expect(failed.failedRules).toHaveLength(20);
+    expect(failed.failedRules[0]).toMatchObject({ tenant_id: 0, filename: "rules/local.rules", line: 1, error: "invalid rule" });
+    expect(failed.failedRules[0].rule).toContain("alert http");
+    expect("truncated" in failed).toBe(false);
+    expect(failed._provenance.truncated).toBe(true);
+    const counters = JSON.parse((await registered.get("suricata_dump_counters")!({})).content[0].text);
+    expect(Object.keys(counters.counters)).toHaveLength(100);
+    expect(counters.counters.counter_0).toEqual({ value: 0, enabled: true });
+    expect("truncated" in counters).toBe(false);
+    expect(counters._provenance.truncated).toBe(true);
+    expect(counters._provenance.trust).toBe("untrusted");
+  });
+
+  it("returns escaped NOK errors for all four read-only commands", async () => {
+    await listen(client => {
+      let phase: "handshake" | "command" = "handshake";
+      readLines(client, () => {
+        if (phase === "handshake") {
+          phase = "command";
+          client.write('{"return":"OK"}\n');
+        } else {
+          phase = "handshake";
+          client.write('{"return":"NOK","message":"<blocked>\\ninvalid"}\n');
+        }
+      });
+    });
+    const registered = tools(socketPath, false);
+    for (const name of ["suricata_uptime", "suricata_ruleset_stats", "suricata_ruleset_failed_rules", "suricata_dump_counters"]) {
+      const result = await registered.get(name)!({});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("\\u003cblocked>\\ninvalid");
+    }
+  });
+
+  it("reports an unconfigured socket for each read-only command", async () => {
+    const unconfigured = tools("");
+    for (const name of ["suricata_uptime", "suricata_ruleset_stats", "suricata_ruleset_failed_rules", "suricata_dump_counters"]) {
+      const result = await unconfigured.get(name)!({});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Set SURICATA_UNIX_SOCKET");
+    }
   });
 
   it("waits for a complete reply split across chunks", async () => {

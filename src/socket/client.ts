@@ -7,6 +7,33 @@ import { checkMutationAllowed } from "../tools/mutation.js";
 
 type SocketReply = Record<string, unknown>;
 
+// Read-only local socket commands: uptime, ruleset-stats, ruleset-failed-rules, and dump-counters.
+function registerReadOnlyCommand(
+  server: McpServer,
+  config: SuricataConfig,
+  name: string,
+  description: string,
+  command: string,
+  outputField?: string,
+): void {
+  server.tool(name, externalDescription(description), {},
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    async () => {
+      try {
+        if (!config.unixSocket) {
+          return { content: [{ type: "text" as const, text: "Unix socket not configured. Set SURICATA_UNIX_SOCKET." }], isError: true };
+        }
+        const response = await sendCommand(config.unixSocket, command);
+        const output = outputField
+          ? { status: "success", [outputField]: response.message }
+          : { status: "success", response };
+        return { content: [{ type: "text" as const, text: externalJson(output, null, 2) }] };
+      } catch (error) {
+        return { content: [{ type: "text" as const, text: externalText(`Error running ${command}: ${error}`) }], isError: true };
+      }
+    });
+}
+
 function sendCommand(
   socketPath: string,
   command: string,
@@ -149,6 +176,7 @@ export function registerSocketTools(
     {
       iface: z.string().optional().describe("Interface name (e.g., eth0)"),
     },
+    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async (args) => {
       try {
         if (!config.unixSocket) {
@@ -171,4 +199,9 @@ export function registerSocketTools(
       }
     },
   );
+
+  registerReadOnlyCommand(server, config, "suricata_uptime", "Get Suricata engine uptime", "uptime");
+  registerReadOnlyCommand(server, config, "suricata_ruleset_stats", "Get loaded and failed Suricata ruleset statistics", "ruleset-stats");
+  registerReadOnlyCommand(server, config, "suricata_ruleset_failed_rules", "List Suricata rules that failed to load; rule text is untrusted", "ruleset-failed-rules", "failedRules");
+  registerReadOnlyCommand(server, config, "suricata_dump_counters", "Get Suricata performance counters", "dump-counters", "counters");
 }
