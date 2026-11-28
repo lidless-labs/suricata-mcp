@@ -58,6 +58,14 @@ function expectSocketClean() {
   for (const event of ["connect", "data", "end", "error", "timeout", "close"]) expect(socket.listenerCount(event)).toBe(0);
   expect(vi.getTimerCount()).toBe(0);
 }
+function startSocketCommand() {
+  const pending = stats();
+  socket.emit("connect");
+  expect(socket.write).toHaveBeenLastCalledWith('{"version":"0.2"}\n');
+  socket.emit("data", Buffer.from('{"return":"OK"}\n'));
+  expect(socket.write).toHaveBeenLastCalledWith('{"command":"iface-stat"}\n');
+  return pending;
+}
 
 describe("HTTP upstream boundary", () => {
   it.each([400, 500, 302])("does not read HTTP %i bodies or echo redirects/secrets", async status => {
@@ -158,25 +166,26 @@ describe("HTTP upstream boundary", () => {
 describe("socket upstream boundary", () => {
   it("counts raw fragmented bytes and decodes UTF-8 once at completion", async () => {
     vi.useFakeTimers();
-    const pending = stats();
-    for (const byte of Buffer.from('café😀')) socket.emit("data", Buffer.from([byte]));
-    socket.emit("end");
-    expect(JSON.parse((await pending).content[0].text).response).toBe("café😀");
+    const pending = startSocketCommand();
+    for (const byte of Buffer.from('{"return":"OK","message":"café😀"}\n')) socket.emit("data", Buffer.from([byte]));
+    expect(JSON.parse((await pending).content[0].text).response.message).toBe("café😀");
     expectSocketClean();
   });
   it("accepts the exact raw byte budget and clears both socket deadlines", async () => {
     vi.useFakeTimers();
-    const pending = stats();
-    socket.emit("connect");
-    socket.emit("data", Buffer.alloc(1048576, 97));
-    socket.emit("end");
+    const pending = startSocketCommand();
+    const prefix = '{"return":"OK","message":"';
+    const suffix = '"}\n';
+    const payload = Buffer.from(`${prefix}${"a".repeat(1048576 - Buffer.byteLength(prefix) - Buffer.byteLength(suffix))}${suffix}`);
+    expect(payload.byteLength).toBe(1048576);
+    socket.emit("data", payload);
     expect((await pending).isError).toBeUndefined();
-    expect(socket.write).toHaveBeenCalledWith('{"command":"iface-stat"}');
+    expect(socket.write).toHaveBeenCalledWith('{"command":"iface-stat"}\n');
     expectSocketClean();
   });
   it.each(["overflow", "empty fragments", "timeout", "idle timeout", "error", "close"])("terminates and cleans up on %s", async failure => {
     vi.useFakeTimers();
-    const pending = stats();
+    const pending = startSocketCommand();
     if (failure === "overflow") {
       socket.emit("data", Buffer.from("é".repeat(524288)));
       socket.emit("data", Buffer.from('x'));

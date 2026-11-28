@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createServer, type Server, type Socket } from "node:net";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { registerSocketTools } from "../src/socket/client.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import type { SuricataConfig } from "../src/config.js";
+
+const config = (unixSocket: string) => ({ unixSocket, allowMutation: true } as SuricataConfig);
+let directory: string;
+let socketPath: string;
+let server: Server | undefined;
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), "suricata-socket-test-"));
+  socketPath = join(directory, "suricata.sock");
+});
+
+afterEach(async () => {
+  if (server?.listening) await new Promise<void>(resolve => server!.close(() => resolve()));
+  server = undefined;
+  await rm(directory, { recursive: true, force: true });
+});
+
+async function listen(handler: (client: Socket) => void) {
+  server = createServer(handler);
+  await new Promise<void>((resolve, reject) => {
+    server!.once("error", reject);
+    server!.listen(socketPath, resolve);
+  });
+}
+
+function readLines(client: Socket, onLine: (line: string) => void) {
+  let pending = "";
+  client.setEncoding("utf8");
+  client.on("data", chunk => {
+    pending += chunk;
+    let newline: number;
+    while ((newline = pending.indexOf("\n")) >= 0) {
+      const line = pending.slice(0, newline);
+      pending = pending.slice(newline + 1);
+      onLine(line);
+    }
+  });
+}
+
+function tools(path = socketPath) {
+  const registered = new Map<string, (args: any) => Promise<any>>();
+  const fakeServer = { tool: (...args: any[]) => registered.set(args[0], args.at(-1)) } as unknown as McpServer;
+  registerSocketTools(fakeServer, config(path));
+  return registered;
+}
+
+describe("Suricata Unix socket protocol", () => {
+  it("negotiates 0.2 and returns parsed JSON from both socket tools", async () => {
+    const commands: unknown[] = [];
+    await listen(client => {
+      let phase: "handshake" | "command" = "handshake";
+      readLines(client, line => {
+        const message = JSON.parse(line);
+        if (phase === "handshake") {
+          expect(message).toEqual({ version: "0.2" });
+          client.write('{"return":"OK"}\n');
+          phase = "command";
+          return;
+        }
+        commands.push(message);
+        const reply = message.command === "iface-stat"
+          ? '{"return":"OK","message":{"capture":{"packets":12}}}\n'
+          : '{"return":"OK","message":"done"}\n';
+        client.write(reply);
+      });
+    });
+
+    const registered = tools();
+    const stats = await registered.get("suricata_iface_stat")!({ iface: "eth0" });
+    const reload = await registered.get("suricata_reload_rules")!({ confirm: true });
+    expect(JSON.parse(stats.content[0].text).response).toEqual({ return: "OK", message: { capture: { packets: 12 } } });
+    expect(JSON.parse(reload.content[0].text).response).toEqual({ return: "OK", message: "done" });
+    expect(commands).toEqual([
+      { command: "iface-stat", arguments: { iface: "eth0" } },
+      { command: "reload-rules" },
+    ]);
+  });
+
+  it("waits for a complete reply split across chunks", async () => {
+    await listen(client => {
+      let phase = 0;
+      readLines(client, () => {
+        if (phase++ === 0) client.write('{"return":"OK"}\n');
+        else {
+          client.write('{"return":"OK","message":');
+          setTimeout(() => client.write('{"ready":true}}\n'), 5);
+        }
+      });
+    });
+    const result = await tools().get("suricata_iface_stat")!({});
+    expect(JSON.parse(result.content[0].text).response).toEqual({ return: "OK", message: { ready: true } });
+  });
+
+  it("reports a NOK command response", async () => {
+    await listen(client => {
+      let phase = 0;
+      readLines(client, () => client.write(phase++ === 0
+        ? '{"return":"OK"}\n'
+        : '{"return":"NOK","message":"unknown command"}\n'));
+    });
+    const result = await tools().get("suricata_iface_stat")!({});
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("NOK");
+  });
+
+  it("reports a rejected handshake", async () => {
+    await listen(client => readLines(client, () => client.write('{"return":"NOK"}\n')));
+    const result = await tools().get("suricata_iface_stat")!({});
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("handshake rejected");
+  });
+
+  it("reports a missing socket path", async () => {
+    const result = await tools(join(directory, "missing.sock")).get("suricata_iface_stat")!({});
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("Socket missing");
+  });
+
+  it("times out and destroys a socket when the server stays silent", async () => {
+    let closed = false;
+    let resolveClosed!: () => void;
+    const closeObserved = new Promise<void>(resolve => { resolveClosed = resolve; });
+    await listen(client => {
+      let phase = 0;
+      client.on("close", () => { closed = true; resolveClosed(); });
+      readLines(client, () => {
+        if (phase++ === 0) client.write('{"return":"OK"}\n');
+      });
+    });
+    const result = await tools().get("suricata_iface_stat")!({});
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("timed out");
+    await closeObserved;
+    expect(closed).toBe(true);
+  }, 15000);
+});
