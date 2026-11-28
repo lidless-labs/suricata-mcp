@@ -90,6 +90,8 @@ function flattenJsonRecord(value: unknown, prefix = "", record: ZeekRecord = {})
     for (const [key, child] of Object.entries(value)) {
       flattenJsonRecord(child, prefix ? `${prefix}.${key}` : key, record);
     }
+  } else if (typeof value === "boolean" && prefix) {
+    record[prefix] = value ? "T" : "F";
   } else if (prefix) {
     record[prefix] = String(value);
   }
@@ -131,11 +133,13 @@ export async function parseZeekFile(
   const requestedFormat = options.format ?? "auto";
 
   for await (const line of rl) {
-    if (!detectedFormat && line.trim()) {
-      detectedFormat = line.trimStart().startsWith("{") ? "json" : "tsv";
+    const trimmedLine = line.trimStart();
+    if (!detectedFormat && line.trim() && !trimmedLine.startsWith("#")) {
+      detectedFormat = trimmedLine.startsWith("{") ? "json" : "tsv";
       const format = requestedFormat === "auto" ? detectedFormat : requestedFormat;
       if (format !== detectedFormat) {
         rl.close();
+        stream.destroy();
         throw new Error(`Zeek log format mismatch: detected ${detectedFormat.toUpperCase()} but ZEEK_LOG_FORMAT is ${format.toUpperCase()}. Set ZEEK_LOG_FORMAT to ${detectedFormat} or auto.`);
       }
     }
@@ -143,6 +147,7 @@ export async function parseZeekFile(
       headerLines.push(line);
       continue;
     }
+    if (!line.trim()) continue;
 
     if (!meta) {
       meta = parseZeekHeader(headerLines);
@@ -151,6 +156,7 @@ export async function parseZeekFile(
 
     if (records.length >= max) {
       rl.close();
+      stream.destroy();
       break;
     }
 
@@ -164,6 +170,7 @@ export async function parseZeekFile(
 
   if (!meta) {
     meta = parseZeekHeader(headerLines);
+    if (requestedFormat !== "auto") meta.format = requestedFormat;
   }
 
   return { meta, records };

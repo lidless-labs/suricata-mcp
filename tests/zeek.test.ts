@@ -1,6 +1,8 @@
 // content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect, beforeAll } from "vitest";
-import { resolve } from "node:path";
+import { resolve, join } from "node:path";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
 import { parseZeekFile, parseZeekHeader, parseZeekLine, parseZeekJsonLine, zeekTsToIso, type ZeekLogMeta } from "../src/parser/zeek.js";
@@ -22,6 +24,7 @@ function createTestConfig(zeekLogsDir = TEST_DATA_DIR): SuricataConfig {
     mispApiKey: null,
     thehiveUrl: null,
     thehiveApiKey: null,
+    allowMutation: false,
   };
 }
 
@@ -41,6 +44,19 @@ function captureTools(server: McpServer): Map<string, ToolHandler> {
 
 function parseResult(result: { content: Array<{ type: string; text: string }> }) {
   return JSON.parse(result.content[0].text);
+}
+
+function normalizeUnset(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(normalizeUnset);
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value)
+    .filter(([, child]) => child !== "")
+    .map(([key, child]) => {
+      const normalized = key === "ts" && typeof child === "string" && Number.isFinite(Number(child))
+        ? String(Number(child))
+        : child;
+      return [key, normalizeUnset(normalized)];
+    }));
 }
 
 describe("Zeek Parser", () => {
@@ -63,6 +79,7 @@ describe("Zeek Parser", () => {
 
   it("should parse a Zeek TSV line", () => {
     const meta: ZeekLogMeta = {
+      format: "tsv",
       separator: "\t",
       setSeparator: ",",
       emptyField: "(empty)",
@@ -80,6 +97,7 @@ describe("Zeek Parser", () => {
 
   it("should handle unset fields as empty string", () => {
     const meta: ZeekLogMeta = {
+      format: "tsv",
       separator: "\t",
       setSeparator: ",",
       emptyField: "(empty)",
@@ -96,6 +114,7 @@ describe("Zeek Parser", () => {
 
   it("should skip comment lines", () => {
     const meta: ZeekLogMeta = {
+      format: "tsv",
       separator: "\t",
       setSeparator: ",",
       emptyField: "(empty)",
@@ -142,8 +161,8 @@ describe("Zeek Parser", () => {
   });
 
   it("should parse flat and nested Zeek JSON fields as strings", () => {
-    expect(parseZeekJsonLine('{"ts":1736935200,"id.orig_h":"192.0.2.10","id":{"resp_h":"198.51.100.10"},"missed":null}')).toEqual({
-      ts: "1736935200", "id.orig_h": "192.0.2.10", "id.resp_h": "198.51.100.10", missed: "",
+    expect(parseZeekJsonLine('{"ts":1736935200,"id.orig_h":"192.0.2.10","id":{"resp_h":"198.51.100.10"},"missed":null,"local_orig":true,"established":false,"tunnel_parents":["parent-a","parent-b"]}')).toEqual({
+      ts: "1736935200", "id.orig_h": "192.0.2.10", "id.resp_h": "198.51.100.10", missed: "", local_orig: "T", established: "F", tunnel_parents: "parent-a,parent-b",
     });
   });
 
@@ -160,11 +179,29 @@ describe("Zeek Parser", () => {
     expect(zeekTsToIso("2025-01-15T10:00:00Z")).toBe("2025-01-15T10:00:00.000Z");
   });
 
-  it("should preserve record counts across JSON and TSV logs", async () => {
+  it("should detect JSON after comment headers, skip malformed lines, and honor empty-file format overrides", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zeek-parser-"));
+    try {
+      const file = join(dir, "conn.log");
+      await writeFile(file, '#path\tconn\n\n{"ts":1736935200,"id.orig_p":443}\n{malformed\n');
+      const parsed = await parseZeekFile(file);
+      expect(parsed.meta.format).toBe("json");
+      expect(parsed.records).toEqual([{ ts: "1736935200", "id.orig_p": "443" }]);
+      await writeFile(file, "");
+      expect((await parseZeekFile(file, { format: "json" })).meta.format).toBe("json");
+      expect((await parseZeekFile(file, { format: "json" })).records).toEqual([]);
+      await writeFile(file, '#path\tconn\n#fields\tts\tid.orig_p\n1736935200.000000\t443\n');
+      await expect(parseZeekFile(file, { format: "json" })).rejects.toThrow(/format mismatch.*TSV.*JSON/i);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should preserve records across Zeek-shaped JSON and TSV logs", async () => {
     for (const name of ["conn", "dns", "http", "ssl", "files", "ssh", "weird"]) {
-      const tsv = await parseZeekFile(resolve(TEST_DATA_DIR, `json-parity/${name}.tsv`));
+      const tsv = await parseZeekFile(resolve(TEST_DATA_DIR, `json-parity-tsv/${name}.log`));
       const json = await parseZeekFile(resolve(TEST_DATA_DIR, `json-parity/${name}.log`));
-      expect(json.records).toEqual(tsv.records);
+      expect(normalizeUnset(json.records)).toEqual(normalizeUnset(tsv.records));
     }
   });
 });
@@ -198,7 +235,38 @@ describe("Zeek Tools", () => {
     const tsvTools = captureTools(tsvServer);
     registerZeekTools(tsvServer, createTestConfig(resolve(TEST_DATA_DIR, "json-parity-tsv")));
     for (const name of ["zeek_query_connections", "zeek_query_dns", "zeek_query_http", "zeek_query_ssl", "zeek_query_files", "zeek_query_ssh", "zeek_query_weird", "zeek_connection_summary"]) {
-      expect(parseResult(await jsonTools.get(name)!({}))).toEqual(parseResult(await tsvTools.get(name)!({})));
+      expect(normalizeUnset(parseResult(await jsonTools.get(name)!({}))))
+        .toEqual(normalizeUnset(parseResult(await tsvTools.get(name)!({}))));
+    }
+    for (const authSuccess of [true, false]) {
+      const jsonResult = parseResult(await jsonTools.get("zeek_query_ssh")!({ authSuccess }));
+      const tsvResult = parseResult(await tsvTools.get("zeek_query_ssh")!({ authSuccess }));
+      expect(normalizeUnset(jsonResult)).toEqual(normalizeUnset(tsvResult));
+      expect(jsonResult.count).toBe(1);
+    }
+  });
+
+  it("should filter an ISO timestamp JSON record through time bounds", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zeek-time-"));
+    try {
+      await writeFile(join(dir, "conn.log"), JSON.stringify({
+        ts: "2025-01-15T10:00:00Z", "id.orig_h": "192.0.2.10", "id.orig_p": 443,
+        "id.resp_h": "198.51.100.10", "id.resp_p": 8443, proto: "tcp", service: "ssl",
+        duration: "1", orig_bytes: "10", resp_bytes: "20", conn_state: "SF",
+      }) + "\n");
+      const server = new McpServer({ name: "iso-test", version: "1.0.0" });
+      const isoTools = captureTools(server);
+      registerZeekTools(server, createTestConfig(dir));
+      const included = parseResult(await isoTools.get("zeek_query_connections")!({
+        timeFrom: "2025-01-15T10:00:00Z", timeTo: "2025-01-15T10:00:01Z",
+      }));
+      const excluded = parseResult(await isoTools.get("zeek_query_connections")!({
+        timeFrom: "2025-01-15T10:00:01Z", timeTo: "2025-01-15T10:00:02Z",
+      }));
+      expect(included.count).toBe(1);
+      expect(excluded.count).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

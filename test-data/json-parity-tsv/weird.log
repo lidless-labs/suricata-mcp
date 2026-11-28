@@ -4,7 +4,7 @@
 #unset_field	-
 #path	weird
 #fields	ts	uid	id.orig_h	id.orig_p	id.resp_h	id.resp_p	name	addl	notice	peer	source
-1736935200	CaBC1d2d3e4f5g6h7i	192.0.2.10	54321	198.51.100.10	443	bad_TCP_checksum	-	F	zeek	TCP
-1736935260	CdEF2g3h4i5j6k7l8m	192.0.2.10	54322	198.51.100.11	8080	data_before_established	-	F	zeek	TCP
-1736935320	CgHI3j4k5l6m7n8o9p	203.0.113.12	12345	192.0.2.10	22	window_recision	-	F	zeek	TCP
-1736935440	CmNO5p6q7r8s9t0u1v	203.0.113.12	60000	203.0.113.12	443	truncated_header	-	F	zeek	TCP
+1736935200.000000	CaBC1d2d3e4f5g6h7i	192.0.2.10	54321	198.51.100.10	443	bad_TCP_checksum	-	F	zeek	TCP
+1736935260.000000	CdEF2g3h4i5j6k7l8m	192.0.2.10	54322	198.51.100.11	8080	data_before_established	-	F	zeek	TCP
+1736935320.000000	CgHI3j4k5l6m7n8o9p	203.0.113.12	12345	192.0.2.10	22	window_recision	-	F	zeek	TCP
+1736935440.000000	CmNO5p6q7r8s9t0u1v	203.0.113.12	60000	203.0.113.12	443	truncated_header	-	F	zeek	TCP

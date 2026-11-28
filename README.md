@@ -26,7 +26,9 @@ suricata-mcp is a Model Context Protocol (MCP) server for network security monit
 
 ## What it does
 
-suricata-mcp is an MCP server for **Suricata** IDS/IPS and **Zeek** network-security monitoring. It reads Suricata **EVE JSON** alerts, flows, and protocol records (DNS, HTTP, TLS/JA3/JA4, SSH, fileinfo, anomalies) and Zeek TSV or JSON logs straight off disk, then exposes them to an AI client as MCP tools for querying, aggregation, timelines, host and alert investigation, and cross-sensor correlation. On top of the raw telemetry it ships intrusion-detection analytics, C2 beaconing detection, DGA domain detection via Shannon entropy, data-exfiltration detection, and lateral-movement detection, plus Suricata rule management and optional threat-intel pivots into MISP and TheHive. The server is **read-only by default**: every analysis tool works out of the box, and the handful of tools that change a live IDS or shell out stay disabled until you explicitly opt in. It speaks MCP over stdio, so it drops into Claude Desktop, Claude Code, Codex CLI, OpenClaw, Hermes, or any MCP-capable agent.
+suricata-mcp is an MCP server for **Suricata** IDS/IPS and **Zeek** network-security monitoring. It reads Suricata **EVE JSON** alerts, flows, and protocol records (DNS, HTTP, TLS/JA3/JA4, SSH, fileinfo, anomalies) and Zeek TSV or JSON logs straight off disk, then exposes them to an AI client as MCP tools for querying, aggregation, timelines, host and alert investigation, and cross-sensor correlation. On top of the raw telemetry it ships intrusion-detection analytics, C2 beaconing detection, DGA domain detection via Shannon entropy, data-exfiltration detection, and lateral-movement detection, plus Suricata rule management and optional threat-intel pivots into MISP and TheHive. Zeek JSON records omit unset fields by default, while unset fields in TSV records are returned as empty strings.
+
+The server is **read-only by default**: every analysis tool works out of the box, and the handful of tools that change a live IDS or shell out stay disabled until you explicitly opt in. It speaks MCP over stdio, so it drops into Claude Desktop, Claude Code, Codex CLI, OpenClaw, Hermes, or any MCP-capable agent.
 
 ## Installation
 
@@ -334,7 +336,7 @@ Set environment variables to point at your NIDS installation:
 | `SURICATA_MAX_RESULTS` | `1000` | Maximum results per query |
 | `SURICATA_UNIX_SOCKET` | _(none)_ | Unix socket path for live commands |
 | `ZEEK_LOGS_DIR` | _(none)_ | Zeek log directory (enables Zeek tools) |
-| `ZEEK_LOG_FORMAT` | `auto` | Zeek log format: `auto` detects each file, or force `json` / `tsv` |
+| `ZEEK_LOG_FORMAT` | `auto` | Zeek log format: `auto` detects each file, or force `json` / `tsv`; values are trimmed and case-insensitive, and invalid values fall back to `auto` |
 | `PCAP_DIR` | _(none)_ | PCAP drop directory (enables PCAP tools) |
 | `MISP_URL` | _(none)_ | MISP instance URL |
 | `MISP_API_KEY` | _(none)_ | MISP API key |
