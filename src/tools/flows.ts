@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { FlowEvent } from "../types.js";
-import { matchesIp, inTimeRange } from "../query/filters.js";
+import { matchesIp, inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN, numericStats } from "../query/aggregation.js";
 
 export function registerFlowTools(
@@ -23,8 +23,8 @@ export function registerFlowTools(
       minBytes: z.number().optional().describe("Minimum total bytes"),
       minDuration: z.number().optional().describe("Minimum flow duration in seconds"),
       state: z.string().optional().describe("Flow state: new, established, closed"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results"),
     },
     async (args) => {
@@ -66,8 +66,8 @@ export function registerFlowTools(
     "suricata_flow_summary",
     externalDescription("Network flow statistics with top talkers and protocol distribution"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
     },
     async (args) => {
       try {

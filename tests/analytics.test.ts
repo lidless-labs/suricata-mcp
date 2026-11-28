@@ -1,6 +1,8 @@
 // content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect, beforeAll } from "vitest";
-import { resolve } from "node:path";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
 import { QueryEngine } from "../src/query/engine.js";
@@ -10,7 +12,7 @@ import { isRfc1918, registerLateralMovementTools } from "../src/analytics/latera
 
 const TEST_DATA_DIR = resolve(import.meta.dirname, "../test-data");
 
-function createTestConfig(): SuricataConfig {
+function createTestConfig(overrides: Partial<SuricataConfig> = {}): SuricataConfig {
   return {
     evePath: resolve(TEST_DATA_DIR, "eve.json"),
     eveArchiveDir: TEST_DATA_DIR,
@@ -23,6 +25,7 @@ function createTestConfig(): SuricataConfig {
     mispApiKey: null,
     thehiveUrl: null,
     thehiveApiKey: null,
+    ...overrides,
   };
 }
 
@@ -129,6 +132,28 @@ describe("DGA Detection Tool", () => {
     const data = parseResult(result);
     expect(data.totalDnsQueries).toBeGreaterThan(0);
     // Our test data has some high-entropy domain names
+  });
+
+  it("orders firstSeen and lastSeen by instant across offsets", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-dga-offsets-"));
+    const evePath = join(dir, "eve.json");
+    try {
+      const events = [
+        { event_type: "dns", timestamp: "2026-10-22T05:30:00+0000", src_ip: "192.0.2.10", dns: { rrname: "xk7qm2r9p4v6w.example.com" } },
+        { event_type: "dns", timestamp: "2026-10-22T01:00:00-05:00", src_ip: "192.0.2.10", dns: { rrname: "xk7qm2r9p4v6w.example.com" } },
+      ];
+      await writeFile(evePath, events.map((event) => JSON.stringify(event)).join("\n") + "\n");
+      const server = new McpServer({ name: "test", version: "1.0.0" });
+      const dgaTools = captureTools(server);
+      registerDgaDetectionTools(server, new QueryEngine(createTestConfig({ evePath, eveArchiveDir: dir })));
+
+      const result = await dgaTools.get("suricata_dga_detection")!({ entropyThreshold: 2.5 });
+      const candidate = parseResult(result).candidates[0];
+      expect(candidate.firstSeen).toBe("2026-10-22T05:30:00+0000");
+      expect(candidate.lastSeen).toBe("2026-10-22T01:00:00-05:00");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

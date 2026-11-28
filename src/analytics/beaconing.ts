@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { FlowEvent } from "../types.js";
-import { inTimeRange } from "../query/filters.js";
+import { inTimeRange, timeBoundSchema } from "../query/filters.js";
 
 interface BeaconCandidate {
   srcIp: string;
@@ -74,8 +74,8 @@ export function registerBeaconingTools(
     "suricata_beaconing_detection",
     externalDescription("Detect potential C2 beaconing patterns in flow data"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       minConnections: z.number().optional().describe("Minimum connections to analyze (default 10)"),
       jitterThreshold: z.number().optional().describe("Max jitter percentage for beacon detection (default 20)"),
     },

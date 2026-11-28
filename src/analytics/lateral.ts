@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { FlowEvent } from "../types.js";
-import { inTimeRange } from "../query/filters.js";
+import { inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN } from "../query/aggregation.js";
 
 const RFC1918_RANGES = [
@@ -53,8 +53,8 @@ export function registerLateralMovementTools(
     "suricata_lateral_movement_detection",
     externalDescription("Detect potential lateral movement by finding internal hosts scanning or connecting to multiple internal targets on unusual ports"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       minTargets: z.number().optional().describe("Minimum unique internal targets to flag (default 3)"),
       includeCommonPorts: z.boolean().optional().describe("Include common service ports (default false, only unusual ports)"),
       limit: z.number().optional().describe("Max results (default 20)"),

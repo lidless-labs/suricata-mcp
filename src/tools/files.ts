@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { FileinfoEvent } from "../types.js";
-import { matchesIp, matchesPartial, inTimeRange } from "../query/filters.js";
+import { matchesIp, matchesPartial, inTimeRange, timeBoundSchema } from "../query/filters.js";
 
 export function registerFileTools(
   server: McpServer,
@@ -19,8 +19,8 @@ export function registerFileTools(
       sha256: z.string().optional().describe("SHA256 hash"),
       srcIp: z.string().optional().describe("Source IP (supports CIDR)"),
       minSize: z.number().optional().describe("Minimum file size in bytes"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results"),
     },
     async (args) => {

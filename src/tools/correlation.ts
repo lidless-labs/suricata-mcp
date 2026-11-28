@@ -4,7 +4,7 @@ import { z } from "zod";
 import type { SuricataConfig } from "../config.js";
 import type { QueryEngine } from "../query/engine.js";
 import type { AlertEvent } from "../types.js";
-import { matchesIp, inTimeRange } from "../query/filters.js";
+import { matchesIp, inTimeRange, timeBoundSchema } from "../query/filters.js";
 import { parseZeekFile, findZeekLog, type ZeekRecord } from "../parser/zeek.js";
 
 function zeekTsToIso(ts: string): string {
@@ -51,8 +51,8 @@ export function registerCorrelationTools(
       signatureId: z.number().optional().describe("Suricata rule SID to correlate"),
       srcIp: z.string().optional().describe("Source IP of the alert"),
       dstIp: z.string().optional().describe("Destination IP of the alert"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       windowSeconds: z.number().optional().describe("Time window around alert to search Zeek logs (default 300 = 5 minutes)"),
       limit: z.number().optional().describe("Max alerts to correlate (default 10)"),
     },

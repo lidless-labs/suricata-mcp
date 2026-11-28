@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import type { QueryEngine } from "../query/engine.js";
 import type { AlertEvent, Interval } from "../types.js";
-import { matchesIp, matchesPartial, inTimeRange } from "../query/filters.js";
+import { matchesIp, matchesPartial, inTimeRange, parseTimestamp, timeBoundSchema } from "../query/filters.js";
 import { aggregate, topN } from "../query/aggregation.js";
 import { bucketEvents } from "../query/timeline.js";
 
@@ -25,8 +25,8 @@ export function registerAlertTools(
       dstPort: z.number().optional().describe("Destination port"),
       proto: z.string().optional().describe("Protocol: TCP, UDP, ICMP"),
       action: z.enum(["allowed", "blocked"]).optional().describe("IDS (allowed) vs IPS (blocked)"),
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Max results to return"),
     },
     async (args) => {
@@ -66,8 +66,8 @@ export function registerAlertTools(
     "suricata_alert_summary",
     externalDescription("Statistical summary of alerts over a time period"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       groupBy: z.enum(["signature", "category", "severity", "src", "dst"]).optional().describe("Group results by field"),
     },
     async (args) => {
@@ -120,8 +120,8 @@ export function registerAlertTools(
     "suricata_top_alerts",
     externalDescription("Get the most frequent and most severe alerts"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       limit: z.number().optional().describe("Number of top alerts to return"),
     },
     async (args) => {
@@ -162,7 +162,11 @@ export function registerAlertTools(
           entry.count++;
           if (alert.src_ip) entry.uniqueSources.add(alert.src_ip);
           if (alert.dest_ip) entry.uniqueDestinations.add(alert.dest_ip);
-          if (alert.timestamp > entry.lastSeen) entry.lastSeen = alert.timestamp;
+          const alertTime = parseTimestamp(alert.timestamp);
+          const lastSeenTime = parseTimestamp(entry.lastSeen);
+          if (alertTime !== null && (lastSeenTime === null || alertTime > lastSeenTime)) {
+            entry.lastSeen = alert.timestamp;
+          }
         }
 
         const topByCount = Array.from(sigMap.values())
@@ -207,8 +211,8 @@ export function registerAlertTools(
     "suricata_alert_timeline",
     externalDescription("Get alert volume over time for spike detection"),
     {
-      timeFrom: z.string().optional().describe("Start time (ISO 8601)"),
-      timeTo: z.string().optional().describe("End time (ISO 8601)"),
+      timeFrom: timeBoundSchema.optional().describe("Start time (ISO 8601)"),
+      timeTo: timeBoundSchema.optional().describe("End time (ISO 8601)"),
       interval: z.enum(["1m", "5m", "15m", "1h", "1d"]).optional().describe("Time bucket interval"),
     },
     async (args) => {

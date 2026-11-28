@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { resolve } from "node:path";
-import { parseEveFile } from "../src/parser/eve.js";
+import { resolve, join } from "node:path";
+import { mkdtemp, writeFile, utimes, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { gzipSync } from "node:zlib";
+import { findEveFiles, parseEveFile, parseEveFiles } from "../src/parser/eve.js";
 import { parseRule, parseRuleFile, loadAllRules } from "../src/parser/rules.js";
 
 const TEST_EVE = resolve(import.meta.dirname, "../test-data/eve.json");
@@ -73,13 +76,98 @@ describe("EVE JSON Parser", () => {
     const events = await parseEveFile(TEST_EVE, {
       eventTypes: ["alert"],
       timeRange: {
-        timeFrom: "2025-01-15T10:00:00",
-        timeTo: "2025-01-15T10:02:00",
+        timeFrom: "2025-01-15T10:00:00Z",
+        timeTo: "2025-01-15T10:02:00Z",
       },
     });
-    // Should get alerts at 10:00, 10:01 but not 10:02 (exclusive comparison depends on format)
+    // The time range includes events at both bounds.
     expect(events.length).toBeGreaterThanOrEqual(2);
     expect(events.length).toBeLessThanOrEqual(3);
+  });
+
+  it("orders rotated files by numeric index despite delaycompress mtimes", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-rotated-"));
+    try {
+      const newer = join(dir, "eve.json.2");
+      const older = join(dir, "eve.json.10.gz");
+      const newestEvents = Array.from({ length: 3 }, (_, index) => ({
+        event_type: "alert",
+        timestamp: `2026-01-02T00:00:${String(index).padStart(2, "0")}Z`,
+        marker: `newer-${index}`,
+      }));
+      await writeFile(newer, newestEvents.map((event) => JSON.stringify(event)).join("\n") + "\n");
+      await writeFile(older, gzipSync(JSON.stringify({ event_type: "alert", timestamp: "2026-01-01T00:00:00Z", marker: "older" }) + "\n"));
+      // delaycompress can give an older .10.gz file a newer mtime than .2.
+      await utimes(newer, new Date("2026-01-03T00:00:00Z"), new Date("2026-01-03T00:00:00Z"));
+      await utimes(older, new Date("2026-01-04T00:00:00Z"), new Date("2026-01-04T00:00:00Z"));
+
+      const files = await findEveFiles(dir, join(dir, "eve.json"));
+      expect(files).toEqual([newer, older]);
+      const events = await parseEveFiles(files, { maxEvents: 2 });
+      expect(events.map((event) => (event as any).marker)).toEqual(["newer-2", "newer-1"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("orders dated rotations newest first after the live file", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-dated-"));
+    const live = join(dir, "eve.json");
+    const older = join(dir, "eve.json-20260101");
+    const newer = join(dir, "eve.json-20260102");
+    try {
+      await Promise.all([live, older, newer].map((file) => writeFile(file, "")));
+      await utimes(live, new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      await utimes(newer, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T00:00:00Z"));
+      await utimes(older, new Date("2026-01-03T00:00:00Z"), new Date("2026-01-03T00:00:00Z"));
+
+      expect(await findEveFiles(dir, live)).toEqual([live, newer, older]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("parses both dated EVE filename formats before rotation indices", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-date-formats-"));
+    const datedFiles = [
+      join(dir, "eve-2026-01-01.json"),
+      join(dir, "eve-2026-01-02.json"),
+      join(dir, "eve.json.20260101"),
+      join(dir, "eve.json.20260102"),
+    ];
+    try {
+      await Promise.all(datedFiles.map((file) => writeFile(file, "")));
+      await utimes(datedFiles[0], new Date("2026-01-04T00:00:00Z"), new Date("2026-01-04T00:00:00Z"));
+      await utimes(datedFiles[1], new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+      await utimes(datedFiles[2], new Date("2026-01-04T00:00:00Z"), new Date("2026-01-04T00:00:00Z"));
+      await utimes(datedFiles[3], new Date("2026-01-01T00:00:00Z"), new Date("2026-01-01T00:00:00Z"));
+
+      const files = await findEveFiles(dir, join(dir, "eve.json"));
+      expect(files.indexOf(datedFiles[1])).toBeLessThan(files.indexOf(datedFiles[0]));
+      expect(files.indexOf(datedFiles[3])).toBeLessThan(files.indexOf(datedFiles[2]));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("compares mixed timestamp offsets as instants", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "eve-offsets-"));
+    const file = join(dir, "eve.json");
+    try {
+      const timestamps = [
+        "2026-10-22T05:00:00.123456+0000",
+        "2026-10-22T05:00:00.123Z",
+        "2026-10-22T00:00:00.123-05:00",
+        "2026-10-22T05:00:00.124+00:00",
+      ];
+      await writeFile(file, timestamps.map((timestamp, index) => JSON.stringify({ event_type: "alert", timestamp, marker: index })).join("\n") + "\n");
+      const events = await parseEveFile(file, {
+        timeRange: { timeFrom: "2026-10-22T05:00:00.123+00:00", timeTo: "2026-10-22T00:00:00.123-05:00" },
+      });
+      expect(events.map((event) => (event as any).marker).sort()).toEqual([0, 1, 2]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("should return empty array for non-existent file", async () => {
