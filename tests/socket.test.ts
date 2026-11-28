@@ -92,6 +92,72 @@ describe("Suricata Unix socket protocol", () => {
     ]);
   });
 
+  it("runs all four read-only commands and returns parsed untrusted output", async () => {
+    const commands: string[] = [];
+    await listen(client => {
+      let phase: "handshake" | "command" = "handshake";
+      readLines(client, line => {
+        const message = JSON.parse(line);
+        if (phase === "handshake") {
+          client.write('{"return":"OK"}\n');
+          phase = "command";
+          return;
+        }
+        commands.push(message.command);
+        client.write(JSON.stringify({ return: "OK", message: { command: message.command, value: 7 } }) + "\n");
+      });
+    });
+
+    const registered = tools();
+    for (const [name, command] of [
+      ["suricata_uptime", "uptime"],
+      ["suricata_ruleset_stats", "ruleset-stats"],
+      ["suricata_ruleset_failed_rules", "ruleset-failed-rules"],
+      ["suricata_dump_counters", "dump-counters"],
+    ]) {
+      const result = await registered.get(name)!({});
+      const output = JSON.parse(result.content[0].text);
+      expect(result.isError).toBeUndefined();
+      expect(output.response.return).toBe("OK");
+      expect(output.response.message).toBeDefined();
+      expect(output._provenance.trust).toBe("untrusted");
+      expect(output._provenance.truncated).toBe(false);
+      expect(output.response.truncated).toBe(false);
+    }
+    expect(commands).toEqual(["uptime", "ruleset-stats", "ruleset-failed-rules", "dump-counters"]);
+  });
+
+  it("labels failed rule text and reports truncation for failed rules and counters", async () => {
+    await listen(client => {
+      let phase = 0;
+      readLines(client, line => {
+        const message = JSON.parse(line);
+        if (phase++ % 2 === 0) client.write('{"return":"OK"}\n');
+        else client.write(JSON.stringify({
+          return: "OK",
+          message: message.command === "ruleset-failed-rules" ? "rule text ".repeat(6000) : "counter ".repeat(7000),
+        }) + "\n");
+      });
+    });
+    const registered = tools();
+    const failed = JSON.parse((await registered.get("suricata_ruleset_failed_rules")!({})).content[0].text);
+    expect(failed.response.message.failed_rules_untrusted).toContain("rule text");
+    expect(failed.response.message.truncated).toBe(true);
+    const counters = JSON.parse((await registered.get("suricata_dump_counters")!({})).content[0].text);
+    expect(counters.response.message.counters_untrusted).toContain("counter");
+    expect(counters.response.message.truncated).toBe(true);
+    expect(counters._provenance.trust).toBe("untrusted");
+  });
+
+  it("reports an unconfigured socket for each read-only command", async () => {
+    const unconfigured = tools("");
+    for (const name of ["suricata_uptime", "suricata_ruleset_stats", "suricata_ruleset_failed_rules", "suricata_dump_counters"]) {
+      const result = await unconfigured.get(name)!({});
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("Set SURICATA_UNIX_SOCKET");
+    }
+  });
+
   it("waits for a complete reply split across chunks", async () => {
     await listen(client => {
       let phase = 0;

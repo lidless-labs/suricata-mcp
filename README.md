@@ -257,13 +257,17 @@ npm run lint         # Type-check
 | `suricata_toggle_rule` | Enable or disable a rule by SID |
 | `suricata_reload_rules_docker` | Reload rules via Docker (suricata-update + SIGUSR2) |
 
-### Suricata Engine & Live Commands (3 tools)
+### Suricata Engine & Live Commands (7 tools)
 
 | Tool | Description |
 |------|-------------|
 | `suricata_engine_stats` | Capture, decoder, detect, and flow statistics |
 | `suricata_reload_rules` | Live rule reload via Unix socket |
 | `suricata_iface_stat` | Interface capture statistics via Unix socket |
+| `suricata_uptime` | Engine uptime via Unix socket |
+| `suricata_ruleset_stats` | Loaded and failed ruleset counts via Unix socket |
+| `suricata_ruleset_failed_rules` | Failed rule text from the engine via Unix socket |
+| `suricata_dump_counters` | Performance counters via Unix socket |
 
 ### Suricata Investigation (2 tools)
 
@@ -367,7 +371,7 @@ API key attached.
 
 ## Features
 
-- **41 tools** for network security analysis
+- **45 tools** for network security analysis
 - **5 resources** for quick reference data
 - **5 prompts** for guided investigation workflows
 - **Suricata EVE JSON** alert querying, flow analysis, protocol inspection, rule management
