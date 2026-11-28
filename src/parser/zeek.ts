@@ -143,8 +143,8 @@ export async function parseZeekFile(
         throw new Error(`Zeek log format mismatch: detected ${detectedFormat.toUpperCase()} but ZEEK_LOG_FORMAT is ${format.toUpperCase()}. Set ZEEK_LOG_FORMAT to ${detectedFormat} or auto.`);
       }
     }
-    if (line.startsWith("#")) {
-      headerLines.push(line);
+    if (trimmedLine.startsWith("#")) {
+      headerLines.push(trimmedLine);
       continue;
     }
     if (!line.trim()) continue;
@@ -169,8 +169,12 @@ export async function parseZeekFile(
   }
 
   if (!meta) {
+    const hasTsvHeader = headerLines.some((header) => header.startsWith("#separator") || header.startsWith("#fields"));
+    if (hasTsvHeader && requestedFormat === "json") {
+      throw new Error("Zeek log format mismatch: detected TSV but ZEEK_LOG_FORMAT is JSON. Set ZEEK_LOG_FORMAT to tsv or auto.");
+    }
     meta = parseZeekHeader(headerLines);
-    if (requestedFormat !== "auto") meta.format = requestedFormat;
+    meta.format = requestedFormat === "auto" ? (hasTsvHeader ? "tsv" : meta.format) : requestedFormat;
   }
 
   return { meta, records };

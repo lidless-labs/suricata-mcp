@@ -1,7 +1,7 @@
 // content-guard: allow infrastructure/private-ipv4 file
 import { describe, it, expect, beforeAll } from "vitest";
 import { resolve, join } from "node:path";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
@@ -51,12 +51,15 @@ function normalizeUnset(value: unknown): unknown {
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(Object.entries(value)
     .filter(([, child]) => child !== "")
-    .map(([key, child]) => {
-      const normalized = key === "ts" && typeof child === "string" && Number.isFinite(Number(child))
-        ? String(Number(child))
-        : child;
-      return [key, normalizeUnset(normalized)];
-    }));
+    .map(([key, child]) => [key, normalizeUnset(normalizeNumbers(child))]));
+}
+
+// TSV writes intervals with six decimals and JSON writes plain numbers, so compare numeric values.
+function normalizeNumbers(value: unknown): unknown {
+  if (typeof value !== "string" || value === "") return value;
+  const parts = value.split(",");
+  if (!parts.every((part) => part.trim() !== "" && Number.isFinite(Number(part)))) return value;
+  return parts.map((part) => String(Number(part))).join(",");
 }
 
 describe("Zeek Parser", () => {
@@ -243,6 +246,61 @@ describe("Zeek Tools", () => {
       const tsvResult = parseResult(await tsvTools.get("zeek_query_ssh")!({ authSuccess }));
       expect(normalizeUnset(jsonResult)).toEqual(normalizeUnset(tsvResult));
       expect(jsonResult.count).toBe(1);
+    }
+  });
+
+  it("should keep vector fields and numeric fields equal across paired fixtures", async () => {
+    const json = await parseZeekFile(resolve(TEST_DATA_DIR, "json-parity", "dns.log"), { format: "json" });
+    const tsv = await parseZeekFile(resolve(TEST_DATA_DIR, "json-parity-tsv", "dns.log"), { format: "tsv" });
+    expect(json.records[0].answers).toBe(tsv.records[0].answers);
+    expect(Number(json.records[0].rtt)).toBe(Number(tsv.records[0].rtt));
+    expect(json.records[0].TTLs.split(",").map(Number)).toEqual(tsv.records[0].TTLs.split(",").map(Number));
+  });
+
+  it("should treat an unset duration the same way in JSON and TSV", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zeek-duration-"));
+    try {
+      const jsonDir = join(dir, "json");
+      const tsvDir = join(dir, "tsv");
+      await mkdir(jsonDir);
+      await mkdir(tsvDir);
+      await writeFile(join(jsonDir, "conn.log"), JSON.stringify({
+        ts: 1736935200, uid: "Cunset1", "id.orig_h": "192.0.2.10", "id.orig_p": 443,
+        "id.resp_h": "198.51.100.10", "id.resp_p": 443, proto: "tcp", conn_state: "S0",
+      }) + "\n");
+      await writeFile(join(tsvDir, "conn.log"), [
+        "#separator \\x09", "#set_separator\t,", "#empty_field\t(empty)", "#unset_field\t-", "#path\tconn",
+        "#fields\tts\tuid\tid.orig_h\tid.orig_p\tid.resp_h\tid.resp_p\tproto\tduration\tconn_state",
+        "#types\ttime\tstring\taddr\tport\taddr\tport\tenum\tinterval\tstring",
+        "1736935200.000000\tCunset1\t192.0.2.10\t443\t198.51.100.10\t443\ttcp\t-\tS0",
+      ].join("\n") + "\n");
+      for (const logDir of [jsonDir, tsvDir]) {
+        const server = new McpServer({ name: "duration-test", version: "1.0.0" });
+        const durationTools = captureTools(server);
+        registerZeekTools(server, createTestConfig(logDir));
+        const result = parseResult(await durationTools.get("zeek_query_connections")!({ minDuration: 0 }));
+        expect(result.count).toBe(0);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("should detect JSON after an indented comment and reject a header-only TSV file forced to JSON", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "zeek-detect-"));
+    try {
+      const jsonFile = join(dir, "indented.log");
+      await writeFile(jsonFile, '  #comment\n{"ts":1736935200,"uid":"Cjson1"}\n');
+      const parsed = await parseZeekFile(jsonFile);
+      expect(parsed.meta.format).toBe("json");
+      expect(parsed.records).toEqual([{ ts: "1736935200", uid: "Cjson1" }]);
+
+      const headerOnly = join(dir, "header-only.log");
+      await writeFile(headerOnly, "#separator \\x09\n#path\tconn\n#fields\tts\tuid\n#close\t2025-01-15-10-00-00\n");
+      await expect(parseZeekFile(headerOnly, { format: "json" })).rejects.toThrow(/detected TSV/);
+      expect((await parseZeekFile(headerOnly)).meta.format).toBe("tsv");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
     }
   });
 

@@ -69,7 +69,8 @@ export function registerZeekTools(
             if (args.connState && r["conn_state"] !== args.connState) return false;
             if (!zeekTimeInRange(r, args.timeFrom, args.timeTo)) return false;
             if (args.minDuration !== undefined) {
-              const dur = parseFloat(r["duration"] ?? "0");
+              if (!r["duration"]) return false;
+              const dur = parseFloat(r["duration"]);
               if (isNaN(dur) || dur < args.minDuration) return false;
             }
             if (args.minBytes !== undefined) {
