@@ -42,7 +42,6 @@ function expectPrivate(result: any) {
 class FakeSocket extends EventEmitter {
   write = vi.fn();
   destroy = vi.fn(() => this);
-  setTimeout = vi.fn(() => this);
 }
 let socket: FakeSocket;
 beforeEach(() => {
@@ -171,7 +170,7 @@ describe("socket upstream boundary", () => {
     expect(JSON.parse((await pending).content[0].text).response.message).toBe("café😀");
     expectSocketClean();
   });
-  it("accepts the exact raw byte budget and clears both socket deadlines", async () => {
+  it("accepts the exact per-frame byte budget and clears the absolute deadline", async () => {
     vi.useFakeTimers();
     const pending = startSocketCommand();
     const prefix = '{"return":"OK","message":"';
@@ -183,7 +182,16 @@ describe("socket upstream boundary", () => {
     expect(socket.write).toHaveBeenCalledWith('{"command":"iface-stat"}\n');
     expectSocketClean();
   });
-  it.each(["overflow", "empty fragments", "timeout", "idle timeout", "error", "close"])("terminates and cleans up on %s", async failure => {
+  it("enforces a connection-wide byte ceiling across empty frames", async () => {
+    vi.useFakeTimers();
+    const pending = startSocketCommand();
+    socket.emit("data", Buffer.alloc(2 * 1024 * 1024 + 1, 0x0a));
+    const result = await pending;
+    expectPrivate(result);
+    expect(result.content[0].text).toContain("byte or fragment budget");
+    expectSocketClean();
+  });
+  it.each(["overflow", "empty fragments", "timeout", "error", "close"])("terminates and cleans up on %s", async failure => {
     vi.useFakeTimers();
     const pending = startSocketCommand();
     if (failure === "overflow") {
@@ -196,8 +204,7 @@ describe("socket upstream boundary", () => {
       await vi.advanceTimersByTimeAsync(9000);
       socket.emit("data", Buffer.from("keepalive"));
       await vi.advanceTimersByTimeAsync(1000);
-    } else if (failure === "idle timeout") socket.emit("timeout");
-    else if (failure === "error") socket.emit("error", new Error(canary));
+    } else if (failure === "error") socket.emit("error", new Error(canary));
     else socket.emit("close");
     const result = await pending;
     expectPrivate(result);

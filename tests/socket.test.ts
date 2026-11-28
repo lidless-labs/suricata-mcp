@@ -45,6 +45,14 @@ function readLines(client: Socket, onLine: (line: string) => void) {
   });
 }
 
+function observeClientClose(client: Socket) {
+  let closed = false;
+  let resolveClosed!: () => void;
+  const wait = new Promise<void>(resolve => { resolveClosed = resolve; });
+  client.once("close", () => { closed = true; resolveClosed(); });
+  return { wait, closed: () => closed };
+}
+
 function tools(path = socketPath) {
   const registered = new Map<string, (args: any) => Promise<any>>();
   const fakeServer = { tool: (...args: any[]) => registered.set(args[0], args.at(-1)) } as unknown as McpServer;
@@ -109,6 +117,32 @@ describe("Suricata Unix socket protocol", () => {
     const result = await tools().get("suricata_iface_stat")!({});
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("NOK");
+    expect(result.content[0].text).toContain("unknown command");
+  });
+
+  it("rejects malformed JSON and observes the client socket close", async () => {
+    let closeObservation!: ReturnType<typeof observeClientClose>;
+    await listen(client => {
+      closeObservation = observeClientClose(client);
+      readLines(client, () => client.write("not json\n"));
+    });
+    const result = await tools().get("suricata_iface_stat")!({});
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toContain("invalid JSON");
+    await closeObservation.wait;
+    expect(closeObservation.closed()).toBe(true);
+  });
+
+  it("rejects a handshake closed without a reply and observes client close", async () => {
+    let closeObservation!: ReturnType<typeof observeClientClose>;
+    await listen(client => {
+      closeObservation = observeClientClose(client);
+      readLines(client, () => client.end());
+    });
+    const result = await tools().get("suricata_iface_stat")!({});
+    expect(result.isError).toBe(true);
+    await closeObservation.wait;
+    expect(closeObservation.closed()).toBe(true);
   });
 
   it("reports a rejected handshake", async () => {
@@ -125,12 +159,10 @@ describe("Suricata Unix socket protocol", () => {
   });
 
   it("times out and destroys a socket when the server stays silent", async () => {
-    let closed = false;
-    let resolveClosed!: () => void;
-    const closeObserved = new Promise<void>(resolve => { resolveClosed = resolve; });
+    let closeObservation!: ReturnType<typeof observeClientClose>;
     await listen(client => {
       let phase = 0;
-      client.on("close", () => { closed = true; resolveClosed(); });
+      closeObservation = observeClientClose(client);
       readLines(client, () => {
         if (phase++ === 0) client.write('{"return":"OK"}\n');
       });
@@ -138,7 +170,7 @@ describe("Suricata Unix socket protocol", () => {
     const result = await tools().get("suricata_iface_stat")!({});
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("timed out");
-    await closeObserved;
-    expect(closed).toBe(true);
+    await closeObservation.wait;
+    expect(closeObservation.closed()).toBe(true);
   }, 15000);
 });

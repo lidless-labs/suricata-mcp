@@ -19,6 +19,7 @@ function sendCommand(
 
     const buffer = Buffer.alloc(UPSTREAM_LIMITS.bytes);
     let bytes = 0;
+    let totalBytes = 0;
     let fragments = 0;
     let phase: "handshake" | "command" = "handshake";
     let settled = false;
@@ -26,7 +27,6 @@ function sendCommand(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      socket.setTimeout(0);
       socket.removeListener("connect", onConnect);
       socket.removeListener("data", onData);
       socket.removeListener("end", onEnd);
@@ -48,6 +48,7 @@ function sendCommand(
       catch { finish("Socket command failed"); }
     };
     const onFrame = () => {
+      if (bytes === 0) return;
       const frame = buffer.toString("utf8", 0, bytes).trim();
       bytes = 0;
       if (!frame) return;
@@ -66,17 +67,20 @@ function sendCommand(
         return;
       }
       if (response.return !== "OK") {
-        finish(response.return === "NOK" ? "Socket command returned NOK" : "Socket returned a non-OK response");
+        const message = typeof response.message === "string" ? `: ${response.message}` : "";
+        finish(response.return === "NOK" ? `Socket command returned NOK${message}` : "Socket returned a non-OK response");
         return;
       }
       finish(undefined, response);
     };
     const onData = (chunk: Buffer) => {
       if (settled) return;
-      if (++fragments > UPSTREAM_LIMITS.fragments || chunk.byteLength > UPSTREAM_LIMITS.bytes - bytes) {
+      const totalByteLimit = UPSTREAM_LIMITS.bytes * 2;
+      if (++fragments > UPSTREAM_LIMITS.fragments || chunk.byteLength > totalByteLimit - totalBytes) {
         finish("Socket response exceeds upstream byte or fragment budget");
         return;
       }
+      totalBytes += chunk.byteLength;
       for (const byte of chunk) {
         if (byte === 0x0a) {
           onFrame();
@@ -104,8 +108,6 @@ function sendCommand(
     socket.once("end", onEnd);
     socket.once("error", onError);
     socket.once("close", onClose);
-    socket.on("timeout", onTimeout);
-    socket.setTimeout(10000);
   });
 }
 
