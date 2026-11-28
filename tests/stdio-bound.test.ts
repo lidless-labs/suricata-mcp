@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import { once } from "node:events";
@@ -23,7 +24,12 @@ it("accepts normal stdio requests and closes when an unfinished message exceeds 
   fake.transport.onerror = (error: Error) => { errors.push(error); originalError?.(error); };
   const reply = once(fake.stdout, "data");
   fake.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "fake", version: "1" } } }) + "\n");
-  expect(JSON.parse((await reply)[0].toString()).id).toBe(1);
+  const initializeResponse = JSON.parse((await reply)[0].toString());
+  expect(initializeResponse.id).toBe(1);
+  const packageVersion = JSON.parse(
+    readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+  ).version;
+  expect(initializeResponse.result.serverInfo.version).toBe(packageVersion);
   let closed = false;
   const originalClose = fake.transport.onclose;
   fake.transport.onclose = () => { closed = true; originalClose?.(); };
