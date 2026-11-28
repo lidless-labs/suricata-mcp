@@ -1,3 +1,4 @@
+// content-guard: allow infrastructure/private-ipv4 file
 import { writeFileSync } from "node:fs";
 
 const SIGNATURES = [
