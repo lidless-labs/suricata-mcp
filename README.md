@@ -381,7 +381,7 @@ API key attached.
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 22+
 - Suricata sensor producing EVE JSON logs
 - (Optional) Zeek NSM with TSV log output
 - (Optional) MISP and/or TheHive instances for threat intel

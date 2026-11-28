@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { getConfig } from "./config.js";
@@ -25,9 +26,13 @@ import { registerCorrelationTools } from "./tools/correlation.js";
 import { registerResources } from "./resources.js";
 import { registerPrompts } from "./prompts.js";
 
+const { version } = createRequire(import.meta.url)("../package.json") as {
+  version: string;
+};
+
 const server = new McpServer({
   name: "suricata-mcp",
-  version: "2.0.0",
+  version,
   description:
     "MCP server for Suricata IDS/IPS and Zeek NSM log analysis, threat hunting, and incident response",
 });
