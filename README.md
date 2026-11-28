@@ -269,6 +269,8 @@ npm run lint         # Type-check
 | `suricata_ruleset_failed_rules` | Failed rule text from the engine via Unix socket |
 | `suricata_dump_counters` | Performance counters via Unix socket |
 
+Socket responses are untrusted data. The shared output envelope caps large results; check `_provenance.truncated` to see whether any output was omitted.
+
 ### Suricata Investigation (2 tools)
 
 | Tool | Description |
