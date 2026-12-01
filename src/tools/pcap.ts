@@ -10,6 +10,29 @@ import { execFileAsync } from "./exec.js";
 // Cap the number of replays running at once so a flood of requests can't
 // exhaust host resources by spawning unbounded `docker exec` processes.
 const MAX_CONCURRENT_REPLAYS = 2;
+
+// Executor v2 allows a tool call 60 seconds. Stop the replay subprocess at 50 so
+// the result, including a timeout error, returns inside the 55 second target.
+// Replay reads a stored capture into the offline parser; nothing is transmitted.
+export const REPLAY_TIMEOUT_MS = 50_000;
+const MAX_REPLAY_OUTPUT_CHARS = 16_000;
+
+/** Keep the end of subprocess output, which is where the summary and errors are. */
+function tailOutput(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.length > MAX_REPLAY_OUTPUT_CHARS
+    ? `[truncated]\n${trimmed.slice(-MAX_REPLAY_OUTPUT_CHARS)}`
+    : trimmed;
+}
+
+function replayErrorText(engine: string, error: unknown): string {
+  const failure = error as { killed?: boolean; signal?: string | null };
+  if (failure?.killed === true || failure?.signal === "SIGTERM") {
+    return `Replay through ${engine} timed out after ${REPLAY_TIMEOUT_MS / 1000} seconds. ` +
+      "The docker client was stopped; check the container before replaying again.";
+  }
+  return `Error replaying PCAP through ${engine}: ${error}`;
+}
 let activeReplays = 0;
 
 /**
@@ -108,7 +131,7 @@ export function registerPcapTools(
           const { stdout, stderr } = await execFileAsync(
             "docker",
             ["exec", "suricata", "suricata", "-r", `/pcaps/${safe}`, "-l", "/var/log/suricata/"],
-            { timeout: 120000 },
+            { timeout: REPLAY_TIMEOUT_MS },
           );
 
           return {
@@ -117,8 +140,8 @@ export function registerPcapTools(
               text: externalJson({
                 status: "completed",
                 filename: safe,
-                stdout: stdout.trim(),
-                stderr: stderr.trim(),
+                stdout: tailOutput(stdout),
+                stderr: tailOutput(stderr),
               }, null, 2),
             }],
           };
@@ -126,7 +149,7 @@ export function registerPcapTools(
           activeReplays--;
         }
       } catch (error) {
-        return { content: [{ type: "text" as const, text: externalText(`Error replaying PCAP through Suricata: ${error}`) }], isError: true };
+        return { content: [{ type: "text" as const, text: externalText(replayErrorText("Suricata", error)) }], isError: true };
       }
     },
   );
@@ -173,7 +196,7 @@ export function registerPcapTools(
           const { stdout, stderr } = await execFileAsync(
             "docker",
             ["exec", "zeek", "/usr/local/zeek/bin/zeek", "-r", `/pcaps/${safe}`],
-            { timeout: 120000 },
+            { timeout: REPLAY_TIMEOUT_MS },
           );
 
           return {
@@ -182,8 +205,8 @@ export function registerPcapTools(
               text: externalJson({
                 status: "completed",
                 filename: safe,
-                stdout: stdout.trim(),
-                stderr: stderr.trim(),
+                stdout: tailOutput(stdout),
+                stderr: tailOutput(stderr),
               }, null, 2),
             }],
           };
@@ -191,7 +214,7 @@ export function registerPcapTools(
           activeReplays--;
         }
       } catch (error) {
-        return { content: [{ type: "text" as const, text: externalText(`Error replaying PCAP through Zeek: ${error}`) }], isError: true };
+        return { content: [{ type: "text" as const, text: externalText(replayErrorText("Zeek", error)) }], isError: true };
       }
     },
   );

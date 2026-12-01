@@ -422,7 +422,7 @@ describe("Confirmation gates on destructive tools", () => {
     expect(execMock.mock.calls[0]).toEqual([
       "docker",
       ["exec", "suricata", "suricata", "-r", "/pcaps/gate-test.pcap", "-l", "/var/log/suricata/"],
-      { timeout: 120000 },
+      { timeout: 50_000 },
     ]);
     const data = JSON.parse(result.content[0].text);
     expect(data.status).toBe("completed");
@@ -447,7 +447,7 @@ describe("Confirmation gates on destructive tools", () => {
     expect(execMock.mock.calls[0]).toEqual([
       "docker",
       ["exec", "zeek", "/usr/local/zeek/bin/zeek", "-r", "/pcaps/gate-test.pcap"],
-      { timeout: 120000 },
+      { timeout: 50_000 },
     ]);
     const data = JSON.parse(result.content[0].text);
     expect(data.status).toBe("completed");
@@ -578,7 +578,7 @@ describe("Command execution uses argv arrays, never a shell", () => {
     },
   );
 
-  it("suricata_reload_rules_docker shares one 60s deadline across its steps", async () => {
+  it("suricata_reload_rules_docker shares one 50s deadline across its steps", async () => {
     let now = 1_000_000;
     const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
     try {
@@ -597,7 +597,7 @@ describe("Command execution uses argv arrays, never a shell", () => {
       const result = await tools.get("suricata_reload_rules_docker")!({ confirm: true });
 
       expect(result.isError).not.toBe(true);
-      expect(timeouts).toEqual([60000, 15000, 15000]);
+      expect(timeouts).toEqual([50000, 5000, 5000]);
     } finally {
       nowSpy.mockRestore();
     }

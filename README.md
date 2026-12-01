@@ -344,6 +344,22 @@ Set environment variables to point at your NIDS installation:
 | `THEHIVE_API_KEY` | _(none)_ | TheHive API key |
 | `SURICATA_ALLOW_MUTATION` | _(off)_ | Set to `1` to enable mutating tools (rule writes, ruleset reload, PCAP replay, TheHive creation). Off by default. |
 
+### Executor v2 and HTTP transport
+
+Every tool declares MCP annotations from one table (`src/tool-policy.ts`). Rule
+creation, toggling and reload, PCAP replay, and TheHive writes are
+`destructiveHint: true` (TheHive and MISP also `openWorldHint: true`), so Executor v2 asks for approval; query tools are
+read-only. These hints are in addition to the `SURICATA_ALLOW_MUTATION` and
+`confirm: true` gates, which are unchanged. Results are capped at 90,000 bytes
+and a tool call is abandoned after 55 seconds. PCAP replay reads a stored
+capture into the offline parser inside the container (50 second subprocess limit).
+
+Stdio is the default. To serve Streamable HTTP, set `SURICATA_MCP_HTTP=1`,
+`SURICATA_MCP_HTTP_TOKEN` (bearer token, at least 32 characters, different from
+the MISP and TheHive keys), and optionally `SURICATA_MCP_HTTP_PORT` (default
+`3121`). It binds to loopback only and refuses to start on any other address or
+without a token.
+
 ### Mutating tools (opt-in)
 
 By default the server is read-only: every analysis/query tool works, but the

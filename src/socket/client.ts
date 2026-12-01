@@ -17,7 +17,6 @@ function registerReadOnlyCommand(
   outputField?: string,
 ): void {
   server.tool(name, externalDescription(description), {},
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async () => {
       try {
         if (!config.unixSocket) {
@@ -145,7 +144,6 @@ export function registerSocketTools(
     "suricata_reload_rules",
     externalDescription("Trigger a live rule reload via Suricata Unix socket (requires SURICATA_ALLOW_MUTATION=1 and confirm:true)"),
     { confirm: z.boolean().optional().describe("Must be true to reload rules") },
-    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async (args) => {
       try {
         const gate = checkMutationAllowed(config, args, "reload Suricata rules");
@@ -176,7 +174,6 @@ export function registerSocketTools(
     {
       iface: z.string().optional().describe("Interface name (e.g., eth0)"),
     },
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async (args) => {
       try {
         if (!config.unixSocket) {

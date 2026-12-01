@@ -176,7 +176,6 @@ export function registerThreatIntelTools(
       tlp: z.number().min(0).max(4).optional().describe("TLP level: 0=Clear, 1=Green, 2=Amber, 3=Amber+Strict, 4=Red"),
       tags: z.array(z.string()).optional().describe("Case tags"),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async (args) => {
       try {
         const gate = checkMutationAllowed(config, args, "create a TheHive case");
@@ -261,7 +260,6 @@ export function registerThreatIntelTools(
         tlp: z.number().optional().describe("TLP level"),
       })).optional().describe("Observable artifacts"),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async (args) => {
       try {
         const gate = checkMutationAllowed(config, args, "create a TheHive alert");

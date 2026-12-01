@@ -16,7 +16,8 @@ const LOCAL_SID_MIN = 1000000;
 
 // The whole reload (suricata-update, pid read, SIGUSR2) must finish within this
 // budget. Each step gets whatever time is left, not a fresh timeout.
-const RELOAD_TOTAL_TIMEOUT_MS = 60000;
+// 50s keeps the call inside the 55s Executor v2 target (its limit is 60s).
+const RELOAD_TOTAL_TIMEOUT_MS = 50000;
 
 export function registerRuleTools(
   server: McpServer,
@@ -123,7 +124,6 @@ export function registerRuleTools(
       rule: z.string().describe("Complete Suricata rule string (e.g., alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:\"...\"; sid:...; rev:1;))"),
       confirm: z.boolean().optional().describe("Must be true to write the rule (destructive opt-in)"),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     async (args) => {
       try {
         if (!config.rulesDir) {
