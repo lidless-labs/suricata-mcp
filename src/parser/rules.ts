@@ -1,3 +1,4 @@
+import { callSignal, checkCall } from "../call-budget.js";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { SuricataRule } from "../types.js";
@@ -78,10 +79,12 @@ export function parseRule(line: string): SuricataRule | null {
 }
 
 export async function parseRuleFile(filePath: string): Promise<SuricataRule[]> {
-  const content = await readFile(filePath, "utf-8");
+  const content = await readFile(filePath, { encoding: "utf8", signal: callSignal() });
+  checkCall();
   const rules: SuricataRule[] = [];
 
   for (const line of content.split("\n")) {
+    checkCall();
     const rule = parseRule(line);
     if (rule) rules.push(rule);
   }
@@ -92,9 +95,11 @@ export async function parseRuleFile(filePath: string): Promise<SuricataRule[]> {
 export async function loadAllRules(rulesDir: string): Promise<SuricataRule[]> {
   const allRules: SuricataRule[] = [];
 
+  checkCall();
   try {
     const entries = await readdir(rulesDir);
     for (const entry of entries) {
+      checkCall();
       if (!entry.endsWith(".rules")) continue;
       const fullPath = join(rulesDir, entry);
       const fileStat = await stat(fullPath);
@@ -106,5 +111,6 @@ export async function loadAllRules(rulesDir: string): Promise<SuricataRule[]> {
     // Rules directory may not exist
   }
 
+  checkCall();
   return allRules;
 }
