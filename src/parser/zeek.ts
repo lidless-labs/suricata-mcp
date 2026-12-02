@@ -1,3 +1,4 @@
+import { callSignal, checkCall } from "../call-budget.js";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { stat, readdir } from "node:fs/promises";
@@ -119,11 +120,13 @@ export async function parseZeekFile(
   filePath: string,
   options: ZeekParseOptions = {},
 ): Promise<{ meta: ZeekLogMeta; records: ZeekRecord[] }> {
+  checkCall();
   const exists = await stat(filePath).catch(() => null);
+  const signal = callSignal();
   if (!exists) return { meta: parseZeekHeader([]), records: [] };
 
   const stream = createReadStream(filePath);
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  const rl = createInterface({ input: stream, crlfDelay: Infinity, signal });
 
   const headerLines: string[] = [];
   let detectedFormat: "json" | "tsv" | null = null;
@@ -132,41 +135,42 @@ export async function parseZeekFile(
   const max = options.maxRecords ?? Infinity;
   const requestedFormat = options.format ?? "auto";
 
-  for await (const line of rl) {
-    const trimmedLine = line.trimStart();
-    if (!detectedFormat && line.trim() && !trimmedLine.startsWith("#")) {
-      detectedFormat = trimmedLine.startsWith("{") ? "json" : "tsv";
-      const format = requestedFormat === "auto" ? detectedFormat : requestedFormat;
-      if (format !== detectedFormat) {
-        rl.close();
-        stream.destroy();
-        throw new Error(`Zeek log format mismatch: detected ${detectedFormat.toUpperCase()} but ZEEK_LOG_FORMAT is ${format.toUpperCase()}. Set ZEEK_LOG_FORMAT to ${detectedFormat} or auto.`);
+  try {
+    for await (const line of rl) {
+      checkCall();
+      const trimmedLine = line.trimStart();
+      if (!detectedFormat && line.trim() && !trimmedLine.startsWith("#")) {
+        detectedFormat = trimmedLine.startsWith("{") ? "json" : "tsv";
+        const format = requestedFormat === "auto" ? detectedFormat : requestedFormat;
+        if (format !== detectedFormat) {
+          throw new Error(`Zeek log format mismatch: detected ${detectedFormat.toUpperCase()} but ZEEK_LOG_FORMAT is ${format.toUpperCase()}. Set ZEEK_LOG_FORMAT to ${detectedFormat} or auto.`);
+        }
       }
+      if (trimmedLine.startsWith("#")) {
+        headerLines.push(trimmedLine);
+        continue;
+      }
+      if (!line.trim()) continue;
+
+      if (!meta) {
+        meta = parseZeekHeader(headerLines);
+        meta.format = detectedFormat ?? "tsv";
+      }
+
+      if (records.length >= max) break;
+
+      const record = meta.format === "json" ? parseZeekJsonLine(line) : parseZeekLine(line, meta);
+      if (!record) continue;
+
+      if (options.filter && !options.filter(record)) continue;
+
+      records.push(record);
     }
-    if (trimmedLine.startsWith("#")) {
-      headerLines.push(trimmedLine);
-      continue;
-    }
-    if (!line.trim()) continue;
-
-    if (!meta) {
-      meta = parseZeekHeader(headerLines);
-      meta.format = detectedFormat ?? "tsv";
-    }
-
-    if (records.length >= max) {
-      rl.close();
-      stream.destroy();
-      break;
-    }
-
-    const record = meta.format === "json" ? parseZeekJsonLine(line) : parseZeekLine(line, meta);
-    if (!record) continue;
-
-    if (options.filter && !options.filter(record)) continue;
-
-    records.push(record);
+  } finally {
+    rl.close();
+    stream.destroy();
   }
+  checkCall();
 
   if (!meta) {
     const hasTsvHeader = headerLines.some((header) => header.startsWith("#separator") || header.startsWith("#fields"));
@@ -184,21 +188,26 @@ export async function findZeekLog(
   zeekLogsDir: string,
   logName: string,
 ): Promise<string | null> {
+  checkCall();
   try {
     const entries = await readdir(zeekLogsDir);
+    checkCall();
     if (entries.includes(logName)) {
       return join(zeekLogsDir, logName);
     }
     const currentDir = join(zeekLogsDir, "current");
     const currentExists = await stat(currentDir).catch(() => null);
+    checkCall();
     if (currentExists) {
       const currentEntries = await readdir(currentDir);
+      checkCall();
       if (currentEntries.includes(logName)) {
         return join(currentDir, logName);
       }
     }
     return null;
   } catch {
+    checkCall();
     return null;
   }
 }

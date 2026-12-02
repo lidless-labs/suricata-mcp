@@ -1,3 +1,4 @@
+import { callSignal, checkCall } from "../call-budget.js";
 import { externalJson, externalText, externalDescription, UPSTREAM_LIMITS } from "../external.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -13,31 +14,48 @@ async function httpRequest(
     method?: string;
     headers?: Record<string, string>;
     body?: string;
-    timeout?: number;
+    mutation?: boolean;
   } = {},
 ): Promise<{ status: number; body: string }> {
+  const signal = callSignal();
   const controller = new AbortController();
   let response: Response | undefined;
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   let complete = false;
+  let submitted = false;
+  const unconfirmed = () => submitted && options.mutation ? "; mutation outcome unconfirmed" : "";
   // Race each I/O against one deadline: abort alone can wait on a stalled body.
   let timer: ReturnType<typeof setTimeout>;
+  let interrupt!: (message: string) => void;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      reject(new IntelBoundaryError("Intel request timed out"));
+    interrupt = (message) => {
+      reject(new IntelBoundaryError(message + unconfirmed()));
       controller.abort();
-    }, options.timeout ?? 30000);
+    };
+    timer = setTimeout(() => interrupt("Intel request timed out"), 30000);
   });
+  // Cancellation between setup and dispatch must also settle safely.
+  void deadline.catch(() => {});
+  const onAbort = () => interrupt("Intel request interrupted");
+  signal?.addEventListener("abort", onAbort, { once: true });
 
   try {
-    response = await Promise.race([fetch(url, {
+    checkCall();
+    submitted = true;
+    const request = fetch(url, {
       method: options.method ?? "GET",
       headers: options.headers,
       body: options.body,
       signal: controller.signal,
       // Never resend credentials to a redirect target.
       redirect: "manual",
-    }), deadline]);
+    }).then((reply) => {
+      // A producer that ignores abort may still hand us a response later.
+      if (controller.signal.aborted) void reply.body?.cancel().catch(() => {});
+      return reply;
+    });
+    response = await Promise.race([request, deadline]);
+    checkCall();
 
     if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
       throw new IntelBoundaryError(`Intel endpoint redirect refused (HTTP ${response.status})`);
@@ -55,6 +73,7 @@ async function httpRequest(
     let bytes = 0;
     let fragments = 0;
     for (;;) {
+      checkCall();
       const chunk = await Promise.race([reader.read(), deadline]);
       if (chunk.done) break;
       if (++fragments > UPSTREAM_LIMITS.fragments || chunk.value.byteLength > UPSTREAM_LIMITS.bytes - bytes) {
@@ -63,12 +82,14 @@ async function httpRequest(
       buffer.set(chunk.value, bytes);
       bytes += chunk.value.byteLength;
     }
+    checkCall();
     complete = true;
     return { status: response.status, body: new TextDecoder().decode(buffer.subarray(0, bytes)) };
   } catch (error) {
-    throw error instanceof IntelBoundaryError ? error : new IntelBoundaryError("Intel request failed");
+    throw error instanceof IntelBoundaryError ? error : new IntelBoundaryError("Intel request failed" + unconfirmed());
   } finally {
     clearTimeout(timer!);
+    signal?.removeEventListener("abort", onAbort);
     if (!complete) {
       controller.abort();
       // A producer's cancellation promise is not trusted to settle.
@@ -176,7 +197,6 @@ export function registerThreatIntelTools(
       tlp: z.number().min(0).max(4).optional().describe("TLP level: 0=Clear, 1=Green, 2=Amber, 3=Amber+Strict, 4=Red"),
       tags: z.array(z.string()).optional().describe("Case tags"),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async (args) => {
       try {
         const gate = checkMutationAllowed(config, args, "create a TheHive case");
@@ -203,6 +223,7 @@ export function registerThreatIntelTools(
               "Content-Type": "application/json",
             },
             body: JSON.stringify(caseBody),
+            mutation: true,
           },
         );
 
@@ -232,7 +253,7 @@ export function registerThreatIntelTools(
         return {
           content: [{
             type: "text" as const,
-            text: externalJson({ status: "error", httpStatus: result.status, message: "TheHive case creation failed" }, null, 2),
+            text: externalJson({ status: "error", httpStatus: result.status, message: "TheHive returned an error for case creation" }, null, 2),
           }],
           isError: true,
         };
@@ -261,7 +282,6 @@ export function registerThreatIntelTools(
         tlp: z.number().optional().describe("TLP level"),
       })).optional().describe("Observable artifacts"),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     async (args) => {
       try {
         const gate = checkMutationAllowed(config, args, "create a TheHive alert");
@@ -295,6 +315,7 @@ export function registerThreatIntelTools(
               "Content-Type": "application/json",
             },
             body: JSON.stringify(alertBody),
+            mutation: true,
           },
         );
 
@@ -324,7 +345,7 @@ export function registerThreatIntelTools(
         return {
           content: [{
             type: "text" as const,
-            text: externalJson({ status: "error", httpStatus: result.status, message: "TheHive alert creation failed" }, null, 2),
+            text: externalJson({ status: "error", httpStatus: result.status, message: "TheHive returned an error for alert creation" }, null, 2),
           }],
           isError: true,
         };

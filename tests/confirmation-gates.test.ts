@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import * as net from "node:net";
@@ -7,6 +7,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
 import { checkMutationAllowed } from "../src/tools/mutation.js";
 import { execFileAsync } from "../src/tools/exec.js";
+import { applyToolPolicy } from "../src/tool-policy.js";
+import { loadAllRules } from "../src/parser/rules.js";
 
 vi.mock("node:net", async (importOriginal) => ({
   ...await importOriginal<typeof import("node:net")>(),
@@ -16,6 +18,11 @@ vi.mock("node:net", async (importOriginal) => ({
 vi.mock("../src/tools/exec.js", () => ({
   execFileAsync: vi.fn(),
 }));
+
+vi.mock("../src/parser/rules.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/parser/rules.js")>();
+  return { ...actual, loadAllRules: vi.fn(actual.loadAllRules) };
+});
 
 const execMock = vi.mocked(execFileAsync) as unknown as ReturnType<
   typeof vi.fn<(file: string, args: string[], opts?: unknown) => Promise<{ stdout: string; stderr: string }>>
@@ -81,9 +88,11 @@ function captureTools(server: McpServer): Map<string, ToolHandler> {
 function registerGatedTool(
   toolName: string,
   config: SuricataConfig,
+  deadlineMs?: number,
 ): Map<string, ToolHandler> {
   const server = new McpServer({ name: "test", version: "1.0.0" });
   const tools = captureTools(server);
+  if (deadlineMs !== undefined) applyToolPolicy(server, deadlineMs);
 
   if (toolName === "suricata_reload_rules") {
     registerSocketTools(server, config);
@@ -257,6 +266,32 @@ describe("Confirmation gates on destructive tools", () => {
     expect(data.status).toBe("created");
     expect(data.sid).toBe(1000101);
     expect(await readFile(localPath, "utf-8")).toBe(rule + "\n");
+  });
+
+  it("does not append a rule when its prerequisite read resolves after the deadline", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "late-rule-write-"));
+    const localPath = join(dir, "local.rules");
+    const rules = Promise.withResolvers<Awaited<ReturnType<typeof loadAllRules>>>();
+    try {
+      await writeFile(localPath, "# example\n");
+      vi.mocked(loadAllRules).mockReturnValueOnce(rules.promise);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      const tools = registerGatedTool("suricata_create_rule", createTestConfig({ rulesDir: dir, allowMutation: true }), 20);
+      const pending = tools.get("suricata_create_rule")!({
+        rule: 'alert tcp any any -> any any (msg:"example"; sid:1000101; rev:1;)',
+        confirm: true,
+      });
+
+      await vi.advanceTimersByTimeAsync(20);
+      expect((await pending).isError).toBe(true);
+      rules.resolve([]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(await readFile(localPath, "utf-8")).toBe("# example\n");
+    } finally {
+      rules.resolve([]);
+      vi.useRealTimers();
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it("suricata_create_rule does not write local.rules when the gate refuses", async () => {
@@ -623,6 +658,32 @@ describe("Command execution uses argv arrays, never a shell", () => {
       expect(execMock).toHaveBeenCalledTimes(1);
     } finally {
       nowSpy.mockRestore();
+    }
+  });
+
+  it("prevents later Docker steps when the first one resolves after the call deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      let finishUpdate!: (value: { stdout: string; stderr: string }) => void;
+      execMock.mockImplementationOnce(() => new Promise((resolve) => { finishUpdate = resolve; }));
+      const tools = registerGatedTool(
+        "suricata_reload_rules_docker",
+        createTestConfig({ allowMutation: true }),
+        20,
+      );
+
+      const pending = tools.get("suricata_reload_rules_docker")!({ confirm: true });
+      expect(execMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(20);
+      const result = await pending;
+      expect(result.isError).toBe(true);
+      expect(result.content[0].text).toContain("verify its outcome");
+
+      finishUpdate({ stdout: "", stderr: "" });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(execMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 
