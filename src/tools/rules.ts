@@ -1,3 +1,4 @@
+import { callSignal, checkCall } from "../call-budget.js";
 import { externalJson, externalText, externalDescription } from "../external.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -123,7 +124,6 @@ export function registerRuleTools(
       rule: z.string().describe("Complete Suricata rule string (e.g., alert tcp $HOME_NET any -> $EXTERNAL_NET any (msg:\"...\"; sid:...; rev:1;))"),
       confirm: z.boolean().optional().describe("Must be true to write the rule (destructive opt-in)"),
     },
-    { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     async (args) => {
       try {
         if (!config.rulesDir) {
@@ -164,7 +164,9 @@ export function registerRuleTools(
         }
 
         const localRulesPath = join(config.rulesDir, "local.rules");
-        await appendFile(localRulesPath, args.rule.trim() + "\n");
+        const entry = args.rule.trim() + "\n";
+        checkCall();
+        await appendFile(localRulesPath, entry);
 
         return {
           content: [{
@@ -206,15 +208,17 @@ export function registerRuleTools(
         const localRulesPath = join(config.rulesDir, "local.rules");
         let content: string;
         try {
-          content = await readFile(localRulesPath, "utf-8");
+          content = await readFile(localRulesPath, { encoding: "utf8", signal: callSignal() });
         } catch {
           return { content: [{ type: "text" as const, text: "local.rules not found. Create a rule first." }], isError: true };
         }
 
+        checkCall();
         const lines = content.split("\n");
         let found = false;
 
         for (let i = 0; i < lines.length; i++) {
+          checkCall();
           const sidMatch = new RegExp(`sid\\s*:\\s*${args.sid}\\b`).exec(lines[i]);
           if (!sidMatch) continue;
 
@@ -232,7 +236,9 @@ export function registerRuleTools(
           return { content: [{ type: "text" as const, text: externalText(`Rule SID ${args.sid} not found in local.rules.`) }], isError: true };
         }
 
-        await writeFile(localRulesPath, lines.join("\n"));
+        const updated = lines.join("\n");
+        checkCall();
+        await writeFile(localRulesPath, updated);
 
         return {
           content: [{
@@ -265,39 +271,43 @@ export function registerRuleTools(
         }
 
         // Three argv-array steps, no shell. Each step only runs if the
-        // previous one succeeded (a rejected promise jumps to the catch below).
-        // The steps share one overall deadline so the total stays within
-        // RELOAD_TOTAL_TIMEOUT_MS.
-        const deadline = Date.now() + RELOAD_TOTAL_TIMEOUT_MS;
-        const remaining = (): number => {
-          const left = deadline - Date.now();
+        // previous one succeeded. Server calls use the shared call deadline;
+        // standalone registrations retain the existing overall timeout.
+        const signal = callSignal();
+        const fallbackDeadline = signal ? undefined : Date.now() + RELOAD_TOTAL_TIMEOUT_MS;
+        const execOptions = () => {
+          checkCall();
+          if (fallbackDeadline === undefined) return undefined;
+          const left = fallbackDeadline - Date.now();
           if (left <= 0) {
             throw new Error(`reload exceeded the ${RELOAD_TOTAL_TIMEOUT_MS / 1000}s overall timeout`);
           }
-          return left;
+          return { timeout: left };
         };
         const update = await execFileAsync(
           "docker",
           ["exec", "suricata", "suricata-update"],
-          { timeout: remaining() },
+          execOptions(),
         );
         const pidFile = await execFileAsync(
           "docker",
           ["exec", "suricata", "cat", "/var/run/suricata.pid"],
-          { timeout: remaining() },
+          execOptions(),
         );
+        checkCall();
         const pid = pidFile.stdout.trim();
         // Positive, no leading zeros: "0" would signal the whole process group.
         if (!/^[1-9]\d{0,9}$/.test(pid)) {
           return { content: [{ type: "text" as const, text: "Error reloading rules: unexpected contents in /var/run/suricata.pid." }], isError: true };
         }
-        const signal = await execFileAsync(
+        const signaled = await execFileAsync(
           "docker",
           ["exec", "suricata", "kill", "-USR2", pid],
-          { timeout: remaining() },
+          execOptions(),
         );
-        const stdout = update.stdout + signal.stdout;
-        const stderr = update.stderr + signal.stderr;
+        checkCall();
+        const stdout = update.stdout + signaled.stdout;
+        const stderr = update.stderr + signaled.stderr;
 
         return {
           content: [{
@@ -310,7 +320,7 @@ export function registerRuleTools(
           }],
         };
       } catch (error) {
-        return { content: [{ type: "text" as const, text: externalText(`Error reloading rules: ${error}`) }], isError: true };
+        return { content: [{ type: "text" as const, text: externalText(`Error reloading rules: ${error}. Docker did not confirm all reload steps.`) }], isError: true };
       }
     },
   );

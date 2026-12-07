@@ -1,3 +1,4 @@
+import { callSignal, checkCall } from "../call-budget.js";
 import { createReadStream } from "node:fs";
 import { createInterface } from "node:readline";
 import { createGunzip } from "node:zlib";
@@ -41,6 +42,7 @@ export async function parseEveFile(
     count = Math.min(count + 1, max);
   });
 
+  checkCall();
   if (!bounded) return events.reverse();
   const newestFirst: EveEvent[] = [];
   for (let offset = 1; offset <= count; offset++) {
@@ -54,46 +56,52 @@ export async function streamEveFile(
   options: ParseOptions,
   callback: (event: EveEvent) => boolean | void,
 ): Promise<void> {
+  checkCall();
   const exists = await stat(filePath).catch(() => null);
+  const signal = callSignal();
   if (!exists) return;
 
-  let stream: NodeJS.ReadableStream = createReadStream(filePath);
-  if (isGzip(filePath)) {
-    stream = stream.pipe(createGunzip());
-  }
+  const source = createReadStream(filePath);
+  const unzip = isGzip(filePath) ? createGunzip() : undefined;
+  if (unzip) source.on("error", (error) => unzip.destroy(error));
+  const input = unzip ? source.pipe(unzip) : source;
+  const rl = createInterface({ input, crlfDelay: Infinity, signal });
 
-  const rl = createInterface({ input: stream, crlfDelay: Infinity });
+  try {
+    for await (const line of rl) {
+      checkCall();
+      if (!line.trim()) continue;
 
-  for await (const line of rl) {
-    if (!line.trim()) continue;
+      let parsed: EveEvent;
+      try {
+        parsed = JSON.parse(line);
+      } catch {
+        continue;
+      }
 
-    let parsed: EveEvent;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      continue;
+      if (
+        options.eventTypes &&
+        !options.eventTypes.includes(parsed.event_type)
+      ) {
+        continue;
+      }
+
+      if (
+        options.timeRange &&
+        parsed.timestamp &&
+        !matchesTimeRange(parsed.timestamp, options.timeRange)
+      ) {
+        continue;
+      }
+
+      const shouldContinue = callback(parsed);
+      if (shouldContinue === false) break;
     }
-
-    if (
-      options.eventTypes &&
-      !options.eventTypes.includes(parsed.event_type)
-    ) {
-      continue;
-    }
-
-    if (
-      options.timeRange &&
-      parsed.timestamp &&
-      !matchesTimeRange(parsed.timestamp, options.timeRange)
-    ) {
-      continue;
-    }
-
-    const shouldContinue = callback(parsed);
-    if (shouldContinue === false) {
-      rl.close();
-      break;
-    }
+    checkCall();
+  } finally {
+    rl.close();
+    source.destroy();
+    unzip?.destroy();
   }
 }
 
@@ -103,7 +111,9 @@ export async function findEveFiles(
 ): Promise<string[]> {
   const files: string[] = [];
 
+  checkCall();
   const primaryExists = await stat(primaryFile).catch(() => null);
+  checkCall();
   if (primaryExists) {
     files.push(primaryFile);
   }
@@ -121,9 +131,12 @@ export async function findEveFiles(
     // Archive dir may not exist
   }
 
+  checkCall();
   const fileInfo = (await Promise.all(
     files.map(async (file) => {
+      checkCall();
       const metadata = await stat(file).catch(() => null);
+      checkCall();
       if (!metadata) return null;
       const name = basename(file);
       const dated = /[.-](\d{4})-?(\d{2})-?(\d{2})(?:\.json)?(?:\.gz)?$/.exec(name);
@@ -139,6 +152,7 @@ export async function findEveFiles(
     }),
   )).filter((info): info is NonNullable<typeof info> => info !== null);
 
+  checkCall();
   return fileInfo
     .sort((a, b) => {
       if (a.primary !== b.primary) return a.primary ? -1 : 1;
@@ -166,6 +180,7 @@ export async function parseEveFiles(
   const max = options.maxEvents ?? Infinity;
 
   for (const file of files) {
+    checkCall();
     if (allEvents.length >= max) break;
 
     const remaining = max - allEvents.length;
@@ -173,6 +188,7 @@ export async function parseEveFiles(
       ...options,
       maxEvents: remaining,
     });
+    checkCall();
     allEvents.push(...events);
   }
 

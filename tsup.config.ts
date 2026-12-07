@@ -8,6 +8,9 @@ export default defineConfig({
   clean: true,
   sourcemap: true,
   dts: true,
+  // The Git dependency builds during npm ci. Ship its compiled helpers in
+  // our bundle so installed packages also work with lifecycle scripts off.
+  noExternal: [/^@lidless-labs\/effect-operator-kit(?:\/|$)/],
   banner: {
     js: "#!/usr/bin/env node",
   },

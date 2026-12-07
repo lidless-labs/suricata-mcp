@@ -1,3 +1,4 @@
+import { checkCall } from "../call-budget.js";
 import { externalJson, externalText, externalDescription } from "../external.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -10,6 +11,7 @@ import { execFileAsync } from "./exec.js";
 // Cap the number of replays running at once so a flood of requests can't
 // exhaust host resources by spawning unbounded `docker exec` processes.
 const MAX_CONCURRENT_REPLAYS = 2;
+const REPLAY_SUBPROCESS_TIMEOUT_MS = 50_000;
 let activeReplays = 0;
 
 /**
@@ -42,6 +44,7 @@ export function registerPcapTools(
         const pcaps: Array<{ name: string; size: number; modified: string }> = [];
 
         for (const entry of entries) {
+          checkCall();
           if (!entry.endsWith(".pcap") && !entry.endsWith(".pcapng") && !entry.endsWith(".cap")) continue;
           const fullPath = join(config.pcapDir, entry);
           const s = await stat(fullPath).catch(() => null);
@@ -99,17 +102,23 @@ export function registerPcapTools(
 
         const fullPath = join(config.pcapDir, safe);
         const exists = await stat(fullPath).catch(() => null);
+        checkCall();
         if (!exists) {
           return { content: [{ type: "text" as const, text: externalText(`PCAP file not found: ${safe}`) }], isError: true };
         }
 
+        // The stat above may have let another call take the last slot.
+        if (activeReplays >= MAX_CONCURRENT_REPLAYS) {
+          return { content: [{ type: "text" as const, text: externalText(`Too many concurrent replays (max ${MAX_CONCURRENT_REPLAYS}). Try again shortly.`) }], isError: true };
+        }
         activeReplays++;
         try {
           const { stdout, stderr } = await execFileAsync(
             "docker",
             ["exec", "suricata", "suricata", "-r", `/pcaps/${safe}`, "-l", "/var/log/suricata/"],
-            { timeout: 120000 },
+            { timeout: REPLAY_SUBPROCESS_TIMEOUT_MS },
           );
+          checkCall();
 
           return {
             content: [{
@@ -126,7 +135,7 @@ export function registerPcapTools(
           activeReplays--;
         }
       } catch (error) {
-        return { content: [{ type: "text" as const, text: externalText(`Error replaying PCAP through Suricata: ${error}`) }], isError: true };
+        return { content: [{ type: "text" as const, text: externalText(`Error replaying PCAP through Suricata: ${error}. Docker did not confirm replay completion.`) }], isError: true };
       }
     },
   );
@@ -164,17 +173,23 @@ export function registerPcapTools(
 
         const fullPath = join(config.pcapDir, safe);
         const exists = await stat(fullPath).catch(() => null);
+        checkCall();
         if (!exists) {
           return { content: [{ type: "text" as const, text: externalText(`PCAP file not found: ${safe}`) }], isError: true };
         }
 
+        // The stat above may have let another call take the last slot.
+        if (activeReplays >= MAX_CONCURRENT_REPLAYS) {
+          return { content: [{ type: "text" as const, text: externalText(`Too many concurrent replays (max ${MAX_CONCURRENT_REPLAYS}). Try again shortly.`) }], isError: true };
+        }
         activeReplays++;
         try {
           const { stdout, stderr } = await execFileAsync(
             "docker",
             ["exec", "zeek", "/usr/local/zeek/bin/zeek", "-r", `/pcaps/${safe}`],
-            { timeout: 120000 },
+            { timeout: REPLAY_SUBPROCESS_TIMEOUT_MS },
           );
+          checkCall();
 
           return {
             content: [{
@@ -191,7 +206,7 @@ export function registerPcapTools(
           activeReplays--;
         }
       } catch (error) {
-        return { content: [{ type: "text" as const, text: externalText(`Error replaying PCAP through Zeek: ${error}`) }], isError: true };
+        return { content: [{ type: "text" as const, text: externalText(`Error replaying PCAP through Zeek: ${error}. Docker did not confirm replay completion.`) }], isError: true };
       }
     },
   );

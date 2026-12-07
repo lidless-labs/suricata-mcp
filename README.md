@@ -2,7 +2,7 @@
 
 ## What it does
 
-suricata-mcp gives an MCP client tools to query Suricata EVE JSON and Zeek logs over stdio. An analyst can look up an alert by Suricata rule SID, trace its IP pair through flow and protocol records, and find Zeek connections, DNS, HTTP, and TLS records in the same time window. The server also reads rule files and live Suricata counters, and can query MISP or send findings to TheHive when configured.
+suricata-mcp gives an MCP client tools to query Suricata EVE JSON and Zeek logs over stdio or Streamable HTTP. An analyst can look up an alert by Suricata rule SID, trace its IP pair through flow and protocol records, and find Zeek connections, DNS, HTTP, and TLS records in the same time window. The server also reads rule files and live Suricata counters, and can query MISP or send findings to TheHive when configured.
 
 ## Install
 
@@ -21,7 +21,7 @@ Version 3.0.0 requires Node.js 22 or newer. Add this entry to an MCP client that
 
 To install the three executables on your PATH, run `npm install -g suricata-mcp@3.0.0`. Both `suricatactl` and `suricatactrl` offer local status, alert, flow, DNS, and beaconing commands. Run either with `--help` to see the arguments.
 
-The installed `suricata-mcp`, `suricatactl mcp`, `suricatactrl mcp`, and `node dist/index.js` (from the package directory) all start the stdio server. Each reports `suricata-mcp` version `3.0.0` and lists the same 45 tools.
+The installed `suricata-mcp`, `suricatactl mcp`, `suricatactrl mcp`, and `node dist/index.js` (from the package directory) all start the stdio server by default. Each reports `suricata-mcp` version `3.0.0` and lists the same 45 tools.
 
 ### Upgrade from 2.x
 
@@ -47,6 +47,14 @@ Pass these variables in the MCP server entry's `env` object or in the environmen
 | `MISP_URL`, `MISP_API_KEY` | Unset | Endpoint URL and API key for IOC lookup. |
 | `THEHIVE_URL`, `THEHIVE_API_KEY` | Unset | Endpoint URL and API key for case and alert creation. |
 | `SURICATA_ALLOW_MUTATION` | Off | Set to `1` to allow actions that also receive `confirm: true`. |
+
+### Executor v2 and Streamable HTTP
+
+Set `SURICATA_MCP_HTTP=1` to serve `/mcp` over Streamable HTTP. Set `SURICATA_MCP_HTTP_TOKEN` to a bearer token of at least 32 characters that differs from the MISP and TheHive API keys. Point Executor at `http://127.0.0.1:3121/mcp` and configure the token as its bearer credential. Use `SURICATA_MCP_HTTP_HOST` and `SURICATA_MCP_HTTP_PORT` to select another loopback address or port.
+
+All 45 tools declare annotations. Executor requests approval for rule writes and reloads, offline PCAP replay, and TheHive writes. Those tools still require `SURICATA_ALLOW_MUTATION=1` and per-call `confirm: true`.
+
+Tool calls have a 55-second budget, and serialized tool results are capped at 90,000 UTF-8 bytes. Offline PCAP replay stops waiting for Docker at 50 seconds or when the call budget expires, whichever comes first. Container-side analysis may continue after the local Docker client stops. Verify the outcome before retrying.
 
 ## Tools
 

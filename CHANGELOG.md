@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added opt-in loopback Streamable HTTP with bearer authentication, tool annotations for Executor v2, and a 90,000-byte tool result cap through Effect Operator Kit 0.3.1.
+
+### Changed
+
+- Tool calls have a 55-second budget. Offline PCAP replay gives the Docker client up to 50 seconds, subject to the remaining call budget.
+
 ## [3.0.0] - 2026-12-02
 
 ### Upgrading

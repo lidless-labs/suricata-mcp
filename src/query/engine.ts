@@ -1,3 +1,4 @@
+import { checkCall } from "../call-budget.js";
 import type { SuricataConfig } from "../config.js";
 import type { EveEvent, EventType, TimeRange } from "../types.js";
 import { findEveFiles, parseEveFiles } from "../parser/eve.js";
@@ -33,6 +34,7 @@ export class QueryEngine {
 
     const filtered: T[] = [];
     for (const event of events) {
+      checkCall();
       if (filter(event as T)) {
         filtered.push(event as T);
         if (filtered.length >= maxResults) break;
@@ -62,6 +64,9 @@ export class QueryEngine {
       maxEvents: cap,
     });
 
-    return events.filter((e) => filter(e as T)) as T[];
+    return events.filter((event) => {
+      checkCall();
+      return filter(event as T);
+    }) as T[];
   }
 }

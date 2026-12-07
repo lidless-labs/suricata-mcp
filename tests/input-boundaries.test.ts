@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as net from "node:net";
 import { registerThreatIntelTools } from "../src/tools/threatintel.js";
 import { registerSocketTools } from "../src/socket/client.js";
+import { boundHandler } from "../src/tool-policy.js";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "../src/config.js";
 
@@ -149,6 +150,26 @@ describe("HTTP upstream boundary", () => {
     if (phase === "body") expect(fake.cancel).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
   });
+  it("cancels an unconfirmed TheHive request and discards headers arriving after the call deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const response = Promise.withResolvers<Response>();
+    const outbound = vi.fn(() => response.promise);
+    vi.stubGlobal("fetch", outbound);
+    const run = boundHandler(handlers(registerThreatIntelTools).get("thehive_create_case")!, 20, true);
+    const pending = run({ confirm: true, title: "example", description: "example" });
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await pending).content[0].text).toContain("verify its outcome");
+    expect(outbound).toHaveBeenCalledOnce();
+    expect(vi.mocked(fetch).mock.calls[0][1]?.signal?.aborted).toBe(true);
+
+    const read = vi.fn();
+    const cancel = vi.fn(async () => {});
+    response.resolve({ status: 201, body: { getReader: read, cancel } } as unknown as Response);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(read).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("redacts transport errors containing credentials or URLs", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error(`https://intel.invalid/private?key=${canary}`); }));
     expectPrivate(await search());
@@ -163,6 +184,20 @@ describe("HTTP upstream boundary", () => {
 });
 
 describe("socket upstream boundary", () => {
+  it("does not submit a reload if the socket handshake arrives after the deadline", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const run = boundHandler(handlers(registerSocketTools).get("suricata_reload_rules")!, 20, true);
+    const pending = run({ confirm: true });
+    socket.emit("connect");
+    expect(socket.write).toHaveBeenCalledOnce();
+
+    await vi.advanceTimersByTimeAsync(20);
+    expect((await pending).isError).toBe(true);
+    socket.emit("data", Buffer.from('{"return":"OK"}\n'));
+    expect(socket.write).toHaveBeenCalledOnce();
+    expectSocketClean();
+  });
+
   it("counts raw fragmented bytes and decodes UTF-8 once at completion", async () => {
     vi.useFakeTimers();
     const pending = startSocketCommand();

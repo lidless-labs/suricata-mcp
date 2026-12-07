@@ -50,10 +50,10 @@ async function inspectServer(command, args) {
   }
 }
 
-function runCli(command, args) {
+function runCli(command, args, env = {}) {
   return execFileSync(command, args, {
     cwd: installDir,
-    env: { PATH: process.env.PATH, ...fixtureEnv },
+    env: { PATH: process.env.PATH, ...fixtureEnv, ...env },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     timeout,
@@ -88,6 +88,9 @@ try {
   assert.equal(reference.serverInfo?.version, manifest.version);
   assert.ok(reference.tools.length > 0);
   assert.equal(new Set(reference.tools.map(({ name }) => name)).size, reference.tools.length);
+  assert.ok(reference.tools.every(({ annotations }) => typeof annotations?.destructiveHint === "boolean"));
+  assert.equal(reference.tools.find(({ name }) => name === "pcap_replay_zeek")?.annotations.destructiveHint, true);
+  assert.equal(reference.tools.find(({ name }) => name === "thehive_create_alert")?.annotations.openWorldHint, true);
 
   assert.deepEqual(await inspectServer(process.execPath, [join(installed, manifest.main)]), reference);
   const dedicated = join(modules, ".bin", "suricata-mcp");
@@ -112,6 +115,17 @@ try {
     const beaconing = JSON.parse(runCli(command, ["beaconing", "detect", "--json"]));
     assert.ok(beaconing.totalFlowsAnalyzed > 0);
     assert.ok(Array.isArray(beaconing.candidates));
+  }
+
+  for (const [command, args] of [
+    [process.execPath, [join(installed, manifest.main)]],
+    [dedicated, []],
+    ...["suricatactrl", "suricatactl"].map((name) => [join(modules, ".bin", name), ["mcp"]]),
+  ]) {
+    assert.throws(() => runCli(command, args, { SURICATA_MCP_HTTP: "1" }), {
+      status: 1,
+      stderr: /SURICATA_MCP_HTTP_TOKEN/,
+    });
   }
 
   console.log(`Installed ${manifest.name} ${reference.serverInfo.version}: ${reference.tools.length} tools across all four MCP command paths.`);

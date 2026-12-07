@@ -30,6 +30,12 @@ it("accepts normal stdio requests and closes when an unfinished message exceeds 
     readFileSync(new URL("../package.json", import.meta.url), "utf8"),
   ).version;
   expect(initializeResponse.result.serverInfo.version).toBe(packageVersion);
+  const toolList = once(fake.stdout, "data");
+  fake.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n");
+  const { result: { tools } } = JSON.parse((await toolList)[0].toString());
+  expect(tools).toHaveLength(45);
+  expect(tools.every((tool: { annotations?: unknown }) => tool.annotations)).toBe(true);
+  expect(tools.every((tool: { inputSchema: object }) => !Object.hasOwn(tool.inputSchema, "$schema"))).toBe(true);
   let closed = false;
   const originalClose = fake.transport.onclose;
   fake.transport.onclose = () => { closed = true; originalClose?.(); };

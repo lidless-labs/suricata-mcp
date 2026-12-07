@@ -1,3 +1,4 @@
+import { getCallBudget } from "../call-budget.js";
 import { externalJson, externalText, externalDescription, UPSTREAM_LIMITS } from "../external.js";
 import { createConnection } from "node:net";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -17,7 +18,6 @@ function registerReadOnlyCommand(
   outputField?: string,
 ): void {
   server.tool(name, externalDescription(description), {},
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async () => {
       try {
         if (!config.unixSocket) {
@@ -39,6 +39,8 @@ function sendCommand(
   command: string,
   args?: Record<string, string>,
 ): Promise<SocketReply> {
+  const budget = getCallBudget();
+  const signal = budget?.signal;
   return new Promise((resolve, reject) => {
     let socket: ReturnType<typeof createConnection>;
     try { socket = createConnection(socketPath); }
@@ -50,31 +52,46 @@ function sendCommand(
     let fragments = 0;
     let phase: "handshake" | "command" = "handshake";
     let settled = false;
-    const finish = (error?: string, reply?: SocketReply) => {
+    let reloadSubmitted = false;
+    const finish = (error?: string, reply?: SocketReply, confirmed = false) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       socket.removeListener("connect", onConnect);
       socket.removeListener("data", onData);
       socket.removeListener("end", onEnd);
       socket.removeListener("error", onError);
       socket.removeListener("close", onClose);
       socket.destroy();
-      if (error) reject(new Error(error));
+      if (error) {
+        const outcome = reloadSubmitted && !confirmed ? "; reload outcome unconfirmed" : "";
+        reject(new Error(error + outcome));
+      }
       else resolve(reply!);
     };
+    const onAbort = () => finish("Socket command interrupted");
+    const canProceed = () => {
+      try { budget?.check(); }
+      catch { onAbort(); return false; }
+      return !settled;
+    };
     const writeCommand = () => {
+      if (!canProceed()) return;
       const message = args ? { command, arguments: args } : { command };
-      try { socket.write(`${JSON.stringify(message)}\n`); }
+      const serialized = `${JSON.stringify(message)}\n`;
+      if (!canProceed()) return;
+      reloadSubmitted = command === "reload-rules";
+      try { socket.write(serialized); }
       catch { finish("Socket command failed"); }
     };
     const onConnect = () => {
-      if (settled) return;
+      if (!canProceed()) return;
       try { socket.write('{"version":"0.2"}\n'); }
       catch { finish("Socket command failed"); }
     };
     const onFrame = () => {
-      if (bytes === 0) return;
+      if (bytes === 0 || !canProceed()) return;
       const frame = buffer.toString("utf8", 0, bytes).trim();
       bytes = 0;
       if (!frame) return;
@@ -94,13 +111,13 @@ function sendCommand(
       }
       if (response.return !== "OK") {
         const message = typeof response.message === "string" ? `: ${response.message}` : "";
-        finish(response.return === "NOK" ? `Socket command returned NOK${message}` : "Socket returned a non-OK response");
+        finish(response.return === "NOK" ? `Socket command returned NOK${message}` : "Socket returned a non-OK response", undefined, response.return === "NOK");
         return;
       }
       finish(undefined, response);
     };
     const onData = (chunk: Buffer) => {
-      if (settled) return;
+      if (!canProceed()) return;
       const totalByteLimit = UPSTREAM_LIMITS.bytes * 2;
       if (++fragments > UPSTREAM_LIMITS.fragments || chunk.byteLength > totalByteLimit - totalBytes) {
         finish("Socket response exceeds upstream byte or fragment budget");
@@ -134,6 +151,7 @@ function sendCommand(
     socket.once("end", onEnd);
     socket.once("error", onError);
     socket.once("close", onClose);
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -145,7 +163,6 @@ export function registerSocketTools(
     "suricata_reload_rules",
     externalDescription("Trigger a live rule reload via Suricata Unix socket (requires SURICATA_ALLOW_MUTATION=1 and confirm:true)"),
     { confirm: z.boolean().optional().describe("Must be true to reload rules") },
-    { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     async (args) => {
       try {
         const gate = checkMutationAllowed(config, args, "reload Suricata rules");
@@ -176,7 +193,6 @@ export function registerSocketTools(
     {
       iface: z.string().optional().describe("Interface name (e.g., eth0)"),
     },
-    { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     async (args) => {
       try {
         if (!config.unixSocket) {
