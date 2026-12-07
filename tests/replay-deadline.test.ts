@@ -59,6 +59,7 @@ it("holds both offline replay slots until their aborted local children close", a
         },
       });
       expect(options.killSignal).toBe("SIGKILL");
+      expect(options.timeout).toBe(50_000);
       return child;
     }) as typeof execFile);
 

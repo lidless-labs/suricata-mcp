@@ -26,7 +26,7 @@ import { registerCorrelationTools } from "./tools/correlation.js";
 import { registerResources } from "./resources.js";
 import { registerPrompts } from "./prompts.js";
 
-const { version } = createRequire(import.meta.url)("../package.json") as {
+export const { version } = createRequire(import.meta.url)("../package.json") as {
   version: string;
 };
 

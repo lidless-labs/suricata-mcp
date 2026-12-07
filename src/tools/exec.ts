@@ -15,7 +15,7 @@ export function execFileAsync(
     const child = execFile(
       file,
       args,
-      { ...(signal ? undefined : options), killSignal: "SIGKILL" },
+      { ...options, killSignal: "SIGKILL" },
       (error, stdout, stderr) => {
         failure = error;
         result = { stdout, stderr };

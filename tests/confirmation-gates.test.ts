@@ -457,7 +457,7 @@ describe("Confirmation gates on destructive tools", () => {
     expect(execMock.mock.calls[0]).toEqual([
       "docker",
       ["exec", "suricata", "suricata", "-r", "/pcaps/gate-test.pcap", "-l", "/var/log/suricata/"],
-      { timeout: 120000 },
+      { timeout: 50000 },
     ]);
     const data = JSON.parse(result.content[0].text);
     expect(data.status).toBe("completed");
@@ -482,7 +482,7 @@ describe("Confirmation gates on destructive tools", () => {
     expect(execMock.mock.calls[0]).toEqual([
       "docker",
       ["exec", "zeek", "/usr/local/zeek/bin/zeek", "-r", "/pcaps/gate-test.pcap"],
-      { timeout: 120000 },
+      { timeout: 50000 },
     ]);
     const data = JSON.parse(result.content[0].text);
     expect(data.status).toBe("completed");

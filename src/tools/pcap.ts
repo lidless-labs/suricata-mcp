@@ -11,6 +11,7 @@ import { execFileAsync } from "./exec.js";
 // Cap the number of replays running at once so a flood of requests can't
 // exhaust host resources by spawning unbounded `docker exec` processes.
 const MAX_CONCURRENT_REPLAYS = 2;
+const REPLAY_SUBPROCESS_TIMEOUT_MS = 50_000;
 let activeReplays = 0;
 
 /**
@@ -115,7 +116,7 @@ export function registerPcapTools(
           const { stdout, stderr } = await execFileAsync(
             "docker",
             ["exec", "suricata", "suricata", "-r", `/pcaps/${safe}`, "-l", "/var/log/suricata/"],
-            { timeout: 120000 },
+            { timeout: REPLAY_SUBPROCESS_TIMEOUT_MS },
           );
           checkCall();
 
@@ -186,7 +187,7 @@ export function registerPcapTools(
           const { stdout, stderr } = await execFileAsync(
             "docker",
             ["exec", "zeek", "/usr/local/zeek/bin/zeek", "-r", `/pcaps/${safe}`],
-            { timeout: 120000 },
+            { timeout: REPLAY_SUBPROCESS_TIMEOUT_MS },
           );
           checkCall();
 
