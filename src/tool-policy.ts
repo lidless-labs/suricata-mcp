@@ -1,4 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { CallToolRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
   annotationsForTier,
   boundResult,
@@ -94,6 +95,23 @@ type ToolResult = {
   isError?: boolean;
   structuredContent?: Record<string, unknown>;
 };
+
+/** SDK argument validation can return an error before reaching the tool callback. */
+export function boundSdkToolErrors({ server }: McpServer): void {
+  const register = server.setRequestHandler.bind(server);
+  server.setRequestHandler = (schema, handler) => {
+    if (!Object.is(schema, CallToolRequestSchema)) return register(schema, handler);
+    return register(schema, async (request, extra) => {
+      const result = await handler(request, extra);
+      if ("isError" in result && result.isError === true &&
+          "content" in result && Array.isArray(result.content) &&
+          result.content.every((block) => block?.type === "text" && typeof block.text === "string")) {
+        return boundResult(result as ToolResult, DEFAULT_MAX_OUTPUT_BYTES);
+      }
+      return result;
+    });
+  };
+}
 
 /** Bound the serialized result before the call budget ends. */
 export function boundHandler<A extends unknown[]>(

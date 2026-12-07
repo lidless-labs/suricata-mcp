@@ -1,6 +1,11 @@
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { ReadBuffer, serializeMessage } from "@modelcontextprotocol/sdk/shared/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
+import { z } from "zod";
 import { createStreamableHttpServer, getStreamableHttpPostBudget } from "@lidless-labs/effect-operator-kit/streamable-http";
 import { checkCall } from "../src/call-budget.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -78,6 +83,54 @@ describe("annotation coverage", () => {
 });
 
 describe("bounded output and deadline", () => {
+  it.each(["stdio", "HTTP"])("bounds SDK validation results sent over %s", async (transport) => {
+    const config = baseConfig();
+    const server = createServer(config);
+    const callback = vi.fn();
+    server.registerTool("test_validation", {
+      inputSchema: {
+        value: z.string().refine(() => false, { message: "synthetic diagnostic ".repeat(6_000) }),
+      },
+    }, callback);
+    const client = new Client({ name: "test-client", version: "1" });
+    let http: Awaited<ReturnType<typeof startHttp>> | undefined;
+    try {
+      if (transport === "HTTP") {
+        const token = "t".repeat(40);
+        http = await startHttp(() => server, config, { SURICATA_MCP_HTTP_TOKEN: token, SURICATA_MCP_HTTP_PORT: "0" });
+        await client.connect(new StreamableHTTPClientTransport(new URL(http.url), {
+          requestInit: { headers: { authorization: `Bearer ${token}` } },
+        }));
+      } else {
+        const input = new PassThrough();
+        const output = new PassThrough();
+        const buffer = new ReadBuffer();
+        const clientTransport: Transport = {
+          async start() {
+            output.on("data", (chunk: Buffer) => {
+              buffer.append(chunk);
+              for (let message = buffer.readMessage(); message; message = buffer.readMessage()) {
+                this.onmessage?.(message);
+              }
+            });
+          },
+          async send(message) { input.write(serializeMessage(message)); },
+          async close() { input.end(); output.end(); this.onclose?.(); },
+        };
+        await server.connect(new StdioServerTransport(input, output));
+        await client.connect(clientTransport);
+      }
+      const result = await client.callTool({ name: "test_validation", arguments: { value: "fixture" } });
+      expect(result.isError).toBe(true);
+      expect(Buffer.byteLength(JSON.stringify(result))).toBeLessThanOrEqual(90_000);
+      expect(callback).not.toHaveBeenCalled();
+    } finally {
+      await client.close();
+      if (http) await http.close();
+      else await server.close();
+    }
+  });
+
   it("truncates oversize results below Executor's 100,000 byte limit", async () => {
     const handler = boundHandler(async () => ({ content: [{ type: "text" as const, text: "x".repeat(500_000) }] }));
     const result = await handler();
@@ -173,7 +226,7 @@ describe("opt-in HTTP transport", () => {
     }
   });
 
-  it("uses the authenticated HTTP POST budget through the tool callback", async () => {
+  it("returns uncertain-outcome guidance before the authenticated HTTP POST expires", async () => {
     const allowReply = Promise.withResolvers<void>();
     const entered = Promise.withResolvers<boolean>();
     const lateAction = vi.fn();
@@ -185,7 +238,7 @@ describe("opt-in HTTP transport", () => {
       postTimeoutMs: 250,
       createServer() {
         const server = applyToolPolicy(make());
-        server.tool("pcap_list", "Test call", {}, async () => {
+        server.tool("thehive_create_case", "Stubbed write", {}, async () => {
           entered.resolve(Boolean(getStreamableHttpPostBudget()));
           await allowReply.promise;
           checkCall();
@@ -200,8 +253,11 @@ describe("opt-in HTTP transport", () => {
       await client.connect(new StreamableHTTPClientTransport(new URL(handle.url), {
         requestInit: { headers: { authorization: `Bearer ${token}` } },
       }));
-      const result = client.callTool({ name: "pcap_list", arguments: {} });
-      const failed = expect(result).rejects.toThrow(/POST deadline exceeded/);
+      const result = client.callTool({ name: "thehive_create_case", arguments: {} });
+      const failed = expect(result).resolves.toMatchObject({
+        isError: true,
+        content: [{ type: "text", text: expect.stringContaining("verify its outcome before retrying") }],
+      });
       expect(await entered.promise).toBe(true);
       await failed;
       allowReply.resolve();
@@ -209,6 +265,24 @@ describe("opt-in HTTP transport", () => {
       expect(lateAction).not.toHaveBeenCalled();
     } finally {
       allowReply.resolve();
+      await client.close();
+      await handle.close();
+    }
+  });
+
+  it("accepts the advertised URL for an IPv4-mapped loopback bind", async () => {
+    const handle = await startHttp(make, baseConfig(), {
+      SURICATA_MCP_HTTP_TOKEN: token,
+      SURICATA_MCP_HTTP_PORT: "0",
+      SURICATA_MCP_HTTP_HOST: "::ffff:127.0.0.2",
+    });
+    const client = new Client({ name: "test-client", version: "1" });
+    try {
+      await client.connect(new StreamableHTTPClientTransport(new URL(handle.url), {
+        requestInit: { headers: { authorization: `Bearer ${token}` } },
+      }));
+      expect(client.getServerVersion()?.name).toBe("t");
+    } finally {
       await client.close();
       await handle.close();
     }

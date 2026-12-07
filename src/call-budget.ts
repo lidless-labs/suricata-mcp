@@ -33,7 +33,14 @@ export async function runToolCall<T>(
 ): Promise<T> {
   const http = getStreamableHttpPostBudget();
   const local = new AbortController();
-  const expires = performance.now() + durationMs;
+  const started = performance.now();
+  const httpRemaining = http?.remainingMs();
+  // Leave time for the transport to deliver the tool's timeout guidance before
+  // the POST sends its own generic deadline error.
+  const duration = httpRemaining === undefined
+    ? durationMs
+    : Math.min(durationMs, httpRemaining - Math.min(1_000, httpRemaining / 10));
+  const expires = started + duration;
   const expire = () => local.abort(new DOMException("Tool call deadline exceeded", "TimeoutError"));
   const signals = [local.signal];
   if (requestSignal) signals.push(requestSignal);
@@ -42,8 +49,8 @@ export async function runToolCall<T>(
   const budget: CallBudget = {
     signal,
     check() {
-      if (http) http.remainingMs();
-      else if (performance.now() >= expires) expire();
+      if (performance.now() >= expires) expire();
+      http?.remainingMs();
       signal.throwIfAborted();
     },
   };
@@ -53,7 +60,7 @@ export async function runToolCall<T>(
     if (remaining <= 0) expire();
     else timer = setTimeout(tick, Math.ceil(remaining));
   };
-  if (!http) tick();
+  tick();
 
   let onAbort: () => void = () => {};
   try {

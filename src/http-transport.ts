@@ -35,12 +35,15 @@ export async function startHttp(
   if (token.length < MIN_TOKEN_LENGTH) {
     throw new Error(`${HTTP_ENV_PREFIX}_TOKEN must be set to a bearer token of at least ${MIN_TOKEN_LENGTH} characters`);
   }
+  // Match the URL parser's IPv6 spelling when the kit checks the Host header.
+  const bindHost = host.includes(":")
+    ? new URL(`http://[${host.replace(/^\[|\]$/g, "")}]`).hostname
+    : host.toLowerCase() === "localhost" ? "127.0.0.1" : host;
   return createStreamableHttpServer({
     name: "suricata-mcp",
     envPrefix: HTTP_ENV_PREFIX,
     env: { [`${HTTP_ENV_PREFIX}_PORT`]: env[`${HTTP_ENV_PREFIX}_PORT`] },
-    // Resolve the supported hostname locally so a hosts file cannot widen the bind.
-    host: host.toLowerCase() === "localhost" ? "127.0.0.1" : host,
+    host: bindHost,
     token,
     defaultPort: DEFAULT_HTTP_PORT,
     requestProfile: "strict",

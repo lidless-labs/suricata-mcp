@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { SuricataConfig } from "./config.js";
 import { QueryEngine } from "./query/engine.js";
-import { applyToolPolicy } from "./tool-policy.js";
+import { applyToolPolicy, boundSdkToolErrors } from "./tool-policy.js";
 import { registerAlertTools } from "./tools/alerts.js";
 import { registerFlowTools } from "./tools/flows.js";
 import { registerDnsTools } from "./tools/dns.js";
@@ -93,6 +93,7 @@ export function createServer(config: SuricataConfig): McpServer {
     }),
   );
   const engine = new QueryEngine(config);
+  boundSdkToolErrors(server);
   registerAllTools(server, engine, config);
 
   // Resources and prompts
